@@ -58,6 +58,11 @@ function start({ app, paths, settings, resource }) {
   const loginContexts = new WeakMap();
   const hostGeneration = new WeakMap();
   let recorder;
+  const rounds=new (require('./activity-round').ActivityRounds)(path.join(paths.root,'activity-taps.json'));
+  function getRecorder(){
+    return recorder || (recorder=require('./operation-recorder')(paths.root,
+      item=>activeGuest()===item.id,()=>broadcast('operation-recording-changed')));
+  }
   let updateCheck, updateShown = false;
   const activeGuest = () => {
     for(const win of games)if(!win.isDestroyed() && win.isFocused() && win.isVisible() && !win.isMinimized())return selectedGuests.get(win);
@@ -424,6 +429,7 @@ function start({ app, paths, settings, resource }) {
     for (const [event, message] of [['focus', 'window-focus'], ['blur', 'window-blur'], ['minimize', 'window-minimized'], ['restore', 'window-restored']]) {
       win.on(event, () => {
         recorder?.foregroundChanged();
+        rounds.checkForeground();
         power.sync();
         win.webContents.send(message);
         if (event === 'minimize' || event === 'restore') syncFpsMonitor(win);
@@ -693,6 +699,32 @@ function start({ app, paths, settings, resource }) {
       if (!games.has(win) || !win.isVisible() || win.isMinimized()) return [];
       return sampleResources(guests.get(win));
     });
+    handle('activity-round',async(event,id,options={})=>{
+      const win=BrowserWindow.fromWebContents(event.sender);
+      if(!games.has(win))throw Error('请在游戏窗口操作');
+      const guest=[...(guests.get(win)||[])].find(item=>item.id===id&&!item.isDestroyed());
+      if(!guest)throw Error('请先选择游戏标签');
+      if(options.action==='stop'){rounds.cancel(guest);return;}
+      if(!settings.get('operationRecording'))throw Error('请先在辅助功能开启鼠标记忆');
+      const controller=visibilityControllers.get(guest);
+      const binding=activities.bindings.get(controller);
+      const {action,kind,token}=options;
+      if(!binding||binding.token!==token)throw Error('请重新打开当前角色的活动页');
+      const service=getRecorder();
+      const valid=()=>recorder===service && !guest.isDestroyed() && !win.isDestroyed() &&
+        activeGuest()===id && visibleGuests.get(win)===id && visibilityControllers.get(guest)===controller &&
+        activities.bindings.get(controller)===binding && binding.token===token && controller.hasAuthenticatedPlayer() &&
+        !controller.dailyQueue.active && !controller.dailyQueue.stopping && !controller.trusteeship?.active &&
+        require('./ninja-awakening').officialGuest(guest);
+      if(!valid())throw Error('请保持游戏在前台，先停止日常或托管');
+      const notify=message=>{
+        if(!win.isDestroyed())win.webContents.send('activity-round-status',id,message);
+      };
+      try{
+        const result=await rounds.run({guest,controller,binding,service,valid,action,kind,notify});
+        notify(result);
+      }catch(error){notify(error.message);}
+    });
     handle('timed-activities',(event,id,payload)=>{
       const win=BrowserWindow.fromWebContents(event.sender);
       if(!games.has(win))throw Error('请在游戏窗口操作');
@@ -873,8 +905,11 @@ function start({ app, paths, settings, resource }) {
       if (!games.has(win) || !settings.get('operationRecording')) throw new Error('鼠标记忆未开启');
       const guest = [...(guests.get(win) || [])].find(item => item.id === id && !item.isDestroyed());
       if (action !== 'state' && !guest) throw new Error('请先选择游戏标签');
-      const service = recorder || (recorder = require('./operation-recorder')(paths.root,
-        item => activeGuest() === item.id, () => broadcast('operation-recording-changed')));
+      if(rounds.jobs.has(guest) && action!=='state'){
+        if(action==='stop'){rounds.cancel(guest);return recorder.state(guest);}
+        throw Error('请先停止活动回放');
+      }
+      const service = getRecorder();
       let savedId;
       switch (action) {
         case 'state': break;
@@ -1119,6 +1154,7 @@ function start({ app, paths, settings, resource }) {
         power.sync();
         awakening.foregroundChanged();
         recorder?.foregroundChanged();
+        rounds.checkForeground();
         if(scheduler)scheduler.schedule();
       }
     });

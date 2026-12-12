@@ -3,6 +3,15 @@ window.mountTimedActivities=function(root,invoke,id){
  const events={battlefield:'仙界战场',arena:'仙界竞技场',war:'忍界大战',cross:'跨服忍战',beast:'组织通灵兽',fox:'九尾入侵'};
  const fairy=k=>k==='battlefield'||k==='arena';
  const days=[1,2,3,4,5,6,0];
+ const roundLabels={enter:'录制开战',leave:'录制撤退',once:'开战并在 3 秒后撤退一次',native:'等待游戏自动开战后撤退一次'};
+ function roundControls(k){
+  const buttons=Object.keys(roundLabels).filter(a=>a!=='native'||k==='fox').map(a=>
+   '<button type="button" data-kind="'+k+'" data-round="'+a+'">'+roundLabels[a]+'</button>').join('');
+  return '<details class="activity-guide"><summary>单轮回放 · 实验性</summary>'+
+   '<small>先开启鼠标记忆并手动进场。首次在地图录制开战单击，再在战斗中录制撤退单击。录制会实际点击，可能消耗次数。九尾原生自动战斗只需录制撤退。</small>'+
+   '<small>使用相同地图、窗口大小和缩放。请自行核对目标、剩余次数并关闭遮挡弹窗。回放无法识别按钮，位置变化可能点偏。切换标签可停止。</small>'+
+   buttons+'</details>';
+ }
  function extra(k){
   if(k!=='beast'&&k!=='fox')return '';
   const weekdays=days.map(d=>'<label><input type="checkbox" name="'+k+d+'">周'+'日一二三四五六'[d]+'</label>').join('');
@@ -19,7 +28,7 @@ window.mountTimedActivities=function(root,invoke,id){
    '<button type="button" data-reward="'+k+'">已在游戏确认奖励，记一次</button>'+
    '<small data-result="'+k+'"></small></details>';
   return '<div class="activity-days" role="group" aria-label="'+events[k]+'提醒星期">'+weekdays+'</div>'+
-   '<small data-next="'+k+'"></small>'+hint+guide;
+   '<small data-next="'+k+'"></small>'+hint+roundControls(k)+guide;
  }
  root.innerHTML='<form><fieldset disabled><h3>自动报名及进入 · 北京时间</h3>'+
   Object.entries(events).map(([k,name])=>(k==='war'?'<h3>活动提醒 · 北京时间，时间留空关闭</h3>':'')+
@@ -103,6 +112,17 @@ window.mountTimedActivities=function(root,invoke,id){
  }
  for(const button of form.querySelectorAll('[data-reward]')){
   button.onclick=e=>{if(data&&e.detail<=1)sync(true,button.dataset.reward);};
+ }
+ for(const button of form.querySelectorAll('[data-round]')){
+  button.onclick=()=>{
+   if(!data||inFlight?.save)return;
+   const {kind,round:action}=button.dataset;
+   const label=events[kind]+' · '+roundLabels[action];
+   if(!window.confirm(label+'。确认已手动进场且画面无遮挡？操作将实际生效，可能消耗挑战次数。未保存的设置会丢失。'))return;
+   const token=data.token;
+   window.EasyDailyPanel.close();
+   invoke('activity-round',id,{action,kind,token}).catch(e=>window.alert(e.message));
+  };
  }
  form.onsubmit=e=>{e.preventDefault();if(data)sync(true);};
  let ticks=0;

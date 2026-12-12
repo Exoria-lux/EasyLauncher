@@ -97,6 +97,7 @@ module.exports = function createRecorder(root, isForeground, notify) {
     const job = jobs.get(guest);
     if (!job) return;
     jobs.delete(guest);
+    job.onCancel?.();
     clearTimeout(job.timer);
     guest.removeListener('destroyed', job.end);
     guest.removeListener('did-start-navigation', job.navigate);
@@ -143,7 +144,7 @@ module.exports = function createRecorder(root, isForeground, notify) {
     job.active = active;
     job.since = now;
   }
-  async function record(guest) {
+  async function record(guest, capture) {
     if (recording || jobs.has(guest) || !isForeground(guest)) throw new Error('请先选中游戏标签，并停止当前录制或回放');
     const api = guest.debugger;
     const job = { mode: 'record', actions: [], contexts: new Set(), since: performance.now(), elapsed: 0, active: true };
@@ -154,12 +155,24 @@ module.exports = function createRecorder(root, isForeground, notify) {
       if (!job.active || job.actions.length >= limit) return;
       let action;
       try { action = JSON.parse(params.payload); } catch (_) { return; }
+      if (capture && !capture.valid()) { stop(guest); return; }
       if (!validAction(action) || (action.kind === 'up' && !job.held)) return;
       if (action.kind === 'down') job.held = true;
       if (action.kind === 'up') job.held = false;
+      if (capture && (action.kind !== (job.actions.length ? 'up' : 'down'))) {
+        stop(guest);
+        return;
+      }
+      if (capture && action.kind === 'down') capture.press();
       job.last = action;
       job.actions.push({ ...action, t: Math.round(job.elapsed + performance.now() - job.since) });
+      if (capture && action.kind === 'up') {
+        job.onCancel = null;
+        stop(guest);
+        capture.complete(job.actions);
+      }
     };
+    if (capture) job.onCancel = capture.cancel;
     recording = guest;
     playbackResults.delete(guest);
     attach(guest, job);
@@ -196,9 +209,9 @@ module.exports = function createRecorder(root, isForeground, notify) {
       throw error;
     }
   }
-  async function play(guest, id, loops) {
+  async function play(guest, id, loops, tap) {
     if (jobs.has(guest)) throw new Error('请先停止该标签的任务');
-    const script = library().find(item => item.id === id);
+    const script = tap || library().find(item => item.id === id);
     if (!script || !script.actions.length) throw new Error('请选择有动作的录制');
     const actions = script.actions;
     if (!actions.every((action, index) => validAction(action) && Number.isFinite(action.t) &&
@@ -211,6 +224,7 @@ module.exports = function createRecorder(root, isForeground, notify) {
       // Electron 11 reports physical pixels in Page.getLayoutMetrics. CDP mouse input
       // here uses device-independent pixels, while the recording uses page CSS pixels.
       const zoom = guest.getZoomFactor();
+      if (tap && action.kind === 'down') tap.check(viewport, zoom);
       const params = { type: types[action.kind], x: action.x * viewport.width * zoom, y: action.y * viewport.height * zoom };
       if (action.kind === 'wheel') Object.assign(params, { deltaX: action.dx, deltaY: action.dy });
       else Object.assign(params, { button: action.kind === 'move' ? 'none' : 'left', buttons: held ? 1 : 0, clickCount: 1 });
@@ -247,13 +261,31 @@ module.exports = function createRecorder(root, isForeground, notify) {
     }
     playbackResults.delete(guest);
     attach(guest, job);
+    if (tap) {
+      try {
+        await job.dispatch(actions[0], true);
+        if (jobs.get(guest) !== job) throw Error('回放已停止');
+        await job.dispatch(actions[1], false);
+      } finally {
+        if (jobs.get(guest) === job) stop(guest);
+      }
+      return;
+    }
     schedule();
   }
   return {
     state, record, play, stop, foregroundChanged,
+    captureTap(guest, capture) { return record(guest, capture); },
+    replayTap(guest, actions, check) {
+      if (!Array.isArray(actions) || actions.length !== 2 || actions[0]?.kind !== 'down' ||
+          actions[1]?.kind !== 'up' || Math.abs(actions[1].x-actions[0].x) > .005 ||
+          Math.abs(actions[1].y-actions[0].y) > .005) throw Error('请重新录制单次点击');
+      return play(guest, null, 1, { actions, check });
+    },
     finish(guest, name) {
       const job = jobs.get(guest);
       if (job?.mode !== 'record') return null;
+      if (job.onCancel) { stop(guest); return null; }
       const actions = job.actions.slice();
       if (job.held) {
         const elapsed = job.elapsed + (job.active ? performance.now() - job.since : 0);

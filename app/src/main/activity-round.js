@@ -8,6 +8,7 @@ function inspectActivity(){
  const movie=movies[0];
  const map=JSON.parse(movie.easySealedNinja('state',0,0,''));
  const fight=JSON.parse(movie.easyBattleReplay('inspect',''));
+ // EasySealedNinja.moving means sceneToId targets a DIFFERENT map. Walking changes x/y only.
  if(map.status!=='ok'||map.moving!==false||map.village!==false||fight.status!=='ok'||fight.replay!==false)return null;
  return {scene:map.scene,battling:map.battling,fighting:fight.fighting,type:fight.type};
 }
@@ -101,8 +102,14 @@ class ActivityRounds {
   const check=()=>{
    if(stopped||this.jobs.get(guest)!==job||!valid()||now()-start>=limit)throw Error('活动已超时或页面状态已改变');
   };
+  let monitor=null, pending=null;
   const timer=setInterval(()=>{
-   try{check();}catch(e){abort(e);}
+   try{
+    check();
+    if(monitor&&!pending){
+     pending=monitor().catch(abort).finally(()=>{pending=null;});
+    }
+   }catch(e){abort(e);}
   },200);
   const read=async()=>{
    check();
@@ -120,8 +127,23 @@ class ActivityRounds {
     const battle=action==='leave';
     if(state.battling!==battle||state.fighting!==battle||(battle&&(!Number.isInteger(state.type)||state.type<=0)))
      throw Error(battle?'请在目标战斗中录制撤退':'请在活动地图中录制开战');
+    const verifyCapture=async()=>{
+     const current=await read();
+     if(current.contextId!==state.contextId || current.scene!==state.scene ||
+        current.battling!==battle || current.fighting!==battle || (battle&&current.type!==state.type))
+      throw Error('录制期间场景或战斗状态变化，请重新录制');
+    };
+    monitor=verifyCapture;
     const actions=await new Promise((resolve,reject)=>{
-     service.captureTap(guest,{valid:()=>!stopped&&valid()&&controller.readyContexts.has(state.contextId),cancel:job.cancel,complete:resolve}).then(()=>{
+     let atPress;
+     service.captureTap(guest,{
+      press(){
+       // Verify on mouse-down: the intended click itself can end the fight on mouse-up.
+       monitor=null;
+       atPress=Promise.all([pending,verifyCapture()]);
+       atPress.catch(reject);
+      },
+      valid:()=>!stopped&&valid()&&controller.readyContexts.has(state.contextId),cancel:job.cancel,complete:actions=>atPress.then(()=>resolve(actions),reject)}).then(()=>{
       if(this.jobs.get(guest)===job)notify('请在游戏中单击一次'+(battle?'撤退':'目标头像')+'，操作会实际生效');
      }).catch(reject);
     });

@@ -163,6 +163,7 @@ module.exports = function createRecorder(root, isForeground, notify) {
         stop(guest);
         return;
       }
+      if (capture && action.kind === 'down') capture.press();
       job.last = action;
       job.actions.push({ ...action, t: Math.round(job.elapsed + performance.now() - job.since) });
       if (capture && action.kind === 'up') {

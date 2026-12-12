@@ -67,7 +67,8 @@ function mock(t){
  const controller={readyContexts:new Set([9]),api};
  const runner=new ActivityRounds(file);
  const args={controller,binding:{key:'example'},guest,service,valid:()=>true,kind:'beast'};
- const learn=async action=>runner.run({...args,action,notify:()=>{
+ const learn=async (action,before=()=>{})=>runner.run({...args,action,notify:()=>{
+  before();
   for(const kind of ['down','up'])api.emit('message',{},'Runtime.bindingCalled',
    {name:'easyLauncherRecordMouse',executionContextId:12,payload:JSON.stringify({kind,x:.5,y:.6,dx:0,dy:0})});
  }});
@@ -121,4 +122,30 @@ test('real recorder on a fake guest replays exactly two gestures, with at least 
  assert.deepEqual(sent,['mousePressed','mouseReleased','mousePressed','mouseReleased']);
  assert.ok(marks[1]-marks[0]>=3000);
  assert.equal(restored.jobs.size,0);
+});
+
+test('same-map approach waits through position changes before starting the timer',async()=>{
+ const s=simulation({read:async()=>s.now()<5500?{...idle,x:s.now(),moving:false}:battle});
+ await s.run();
+ assert.deepEqual(s.replayed,[[idle,0],[battle,8500]]);
+});
+test('a different destination map is not ordinary walking',async t=>{
+ const {args,movie}=mock(t);
+ movie.easySealedNinja=()=>JSON.stringify({...idle,status:'ok',moving:true,village:false});
+ await assert.rejects(inspect(args.controller),/无法确认/);
+});
+test('recording rejects stale scene, battle type and post-battle clicks before saving',async t=>{
+ const {learn,flags,file}=mock(t);
+ for(const changed of [idle,{type:2},{scene:43}]){
+  Object.assign(flags,battle);
+  await assert.rejects(learn('leave',()=>Object.assign(flags,changed)),/录制期间/);
+  assert.equal(fs.existsSync(file),false);
+ }
+});
+test('waiting capture cancels on battle end even without a click',async t=>{
+ const {args,runner,flags,file}=mock(t);
+ Object.assign(flags,battle);
+ await assert.rejects(runner.run({...args,action:'leave',notify:()=>Object.assign(flags,idle)}),/录制期间/);
+ assert.equal(args.service.state(args.guest).mode,'idle');
+ assert.equal(fs.existsSync(file),false);
 });

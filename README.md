@@ -133,3 +133,9 @@ EasyLauncher 是出于个人兴趣、技术学习及软件维护目的开展的�
 - 原版 EasyLauncher（1.4.1 及此前版本）作者：**依赖小黑**。
 - 原项目参考：火影OL助手、[NarutoOnlineLauncher](https://github.com/kirito10010/naruto-launcher)、GameLauncher、360游戏大厅、KonohaHubLauncher。
 - 1.4.1 的应用代码来自原发行包，元数据与声明见 [app/package.json](app/package.json)，第三方组件与授权边界详见 [第三方组件说明](app/THIRD-PARTY-NOTICES.md)。
+
+## 仓库流量统计
+
+[![仓库克隆、浏览与补丁下载趋势](https://raw.githubusercontent.com/WizLiang/EasyLauncher/traffic-data/traffic.svg)](https://github.com/WizLiang/EasyLauncher/tree/traffic-data)
+
+统计每日更新，累计值仅覆盖已归档日期；克隆、浏览和下载次数不代表独立用户人数。首次成功发布统计图前，此处可能暂时无法显示。详见[统计说明](docs/traffic.md)。

@@ -1,0 +1,124 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {EventEmitter}=require('node:events');
+const fs=require('node:fs');
+const os=require('node:os');
+const path=require('node:path');
+const vm=require('node:vm');
+const {oneRound,inspect,ActivityRounds}=require('../app/src/main/activity-round');
+const recorder=require('../app/src/main/operation-recorder');
+const idle={scene:42,contextId:9,battling:false,fighting:false};
+const battle={...idle,battling:true,fighting:true,type:21};
+function simulation(change={}){
+ let time=0;
+ const replayed=[];
+ const options={enter:idle,leave:battle,valid:()=>true,now:()=>time,
+  sleep:async n=>{time+=n;},read:async()=>time>=1000?battle:idle,
+  replay:async(tap,check)=>{check();replayed.push([tap,time]);},...change};
+ return {run:()=>oneRound(options),replayed,now:options.now};
+}
+test('one user gesture per phase; timer begins after both battle flags',async()=>{
+ const s=simulation();
+ await s.run();
+ assert.deepEqual(s.replayed,[[idle,0],[battle,4000]]);
+ const native=simulation({enter:null});
+ await native.run();
+ assert.deepEqual(native.replayed,[[battle,4000]]);
+});
+test('no repeat, retreat or reward when context is lost, battle ends or entry stalls',async()=>{
+ for(const bad of [{scene:11},{contextId:10},{type:22}]){
+  const s=simulation({read:async()=>s.now()===0?idle:{...battle,...bad}});
+  await assert.rejects(s.run());assert.equal(s.replayed.length,1);
+ }
+ const lost=simulation({valid:()=>lost.now()<4000});
+ await assert.rejects(lost.run());assert.equal(lost.replayed.length,1);
+ const ended=simulation({read:async()=>ended.now()>0&&ended.now()<3000?battle:idle});
+ assert.match(await ended.run(),/已结束/);assert.equal(ended.replayed.length,1);
+ const timeout=simulation({read:async()=>idle});
+ await assert.rejects(timeout.run(),/超时/);assert.equal(timeout.replayed.length,1);
+ const busy=simulation({read:async()=>battle});
+ await assert.rejects(busy.run());assert.equal(busy.replayed.length,0);
+});
+function mock(t){
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'el-activity-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'taps.json');
+ const guest=new EventEmitter();
+ const api=guest.debugger=new EventEmitter();
+ const sent=[];
+ const flags={...idle};
+ const movie={easySealedNinja:()=>JSON.stringify({...flags,status:'ok',moving:false,village:false}),
+  easyBattleReplay:()=>JSON.stringify({...flags,status:'ok',replay:false})};
+ api.sendCommand=async(method,args)=>{
+  if(method==='Runtime.evaluate'&&args.returnByValue){
+   const value=vm.runInNewContext(args.expression,{document:{querySelectorAll:()=>[movie]}});
+   return {result:{value}};
+  }
+  if(method==='Page.getFrameTree')return {frameTree:{frame:{url:'https://huoying.qq.com/'}}};
+  if(method==='Page.createIsolatedWorld')return {executionContextId:12};
+  if(method==='Input.dispatchMouseEvent')sent.push(args.type);
+  return {};
+ };
+ guest.isDestroyed=()=>false;
+ guest.executeJavaScript=async()=>({width:1200,height:800});
+ guest.getZoomFactor=()=>1;
+ const service=recorder(dir,()=>true,()=>{});
+ const controller={readyContexts:new Set([9]),api};
+ const runner=new ActivityRounds(file);
+ const args={controller,binding:{key:'example'},guest,service,valid:()=>true,kind:'beast'};
+ const learn=async action=>runner.run({...args,action,notify:()=>{
+  for(const kind of ['down','up'])api.emit('message',{},'Runtime.bindingCalled',
+   {name:'easyLauncherRecordMouse',executionContextId:12,payload:JSON.stringify({kind,x:.5,y:.6,dx:0,dy:0})});
+ }});
+ return {args,runner,learn,flags,sent,file,dir,movie};
+}
+test('recorded taps are isolated by activity, role, dimensions and scene',async t=>{
+ const {args,runner,learn,flags,sent,file,dir}=mock(t);
+ await learn('enter');Object.assign(flags,battle);await learn('leave');
+ assert.ok(fs.existsSync(file));assert.equal(fs.existsSync(path.join(dir,'operations.json')),false);
+ Object.assign(flags,idle);
+ const run=options=>runner.run({...args,action:'once',notify(){},...options});
+ await assert.rejects(run({kind:'fox'}),/录制/);
+ await assert.rejects(run({binding:{key:'other'}}),/录制/);
+ flags.scene=15;await assert.rejects(run(),/地图/);flags.scene=42;
+ args.guest.getZoomFactor=()=>2;await assert.rejects(run(),/缩放/);
+ assert.deepEqual(sent,[]);
+ args.guest.getZoomFactor=()=>1;
+ const pending=run();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(sent,['mousePressed','mouseReleased']);
+ args.guest.emit('did-start-navigation');
+ await assert.rejects(pending,/停止/);
+ assert.equal(runner.jobs.size,0);
+ assert.equal(args.guest.listenerCount('destroyed'),0);
+ assert.equal(args.service.state(args.guest).mode,'idle');
+});
+test('ignore replays and ambiguous Flash contexts',async t=>{
+ const {args,movie}=mock(t);
+ args.controller.readyContexts.add(10);
+ await assert.rejects(inspect(args.controller),/唯一/);
+ args.controller.readyContexts.delete(10);
+ movie.easyBattleReplay=()=>JSON.stringify({status:'ok',replay:true});
+ await assert.rejects(inspect(args.controller),/无法确认/);
+});
+
+test('real recorder on a fake guest replays exactly two gestures, with at least three seconds between',async t=>{
+ const {args,runner,learn,flags,sent,file}=mock(t);
+ await learn('enter');Object.assign(flags,battle);await learn('leave');
+ Object.assign(flags,idle);
+ const marks=[];
+ const api=args.guest.debugger,send=api.sendCommand;
+ api.sendCommand=async(method,params)=>{
+  if(method==='Input.dispatchMouseEvent'&&params.type==='mousePressed'){
+   marks.push(performance.now());
+   Object.assign(flags,battle);
+  }
+  return send(method,params);
+ };
+ const restored=new ActivityRounds(file);
+ await restored.run({...args,action:'once',notify(){}});
+ assert.deepEqual(sent,['mousePressed','mouseReleased','mousePressed','mouseReleased']);
+ assert.ok(marks[1]-marks[0]>=3000);
+ assert.equal(restored.jobs.size,0);
+});

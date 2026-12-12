@@ -107,6 +107,18 @@
       reminders.appendChild(toast);
       setTimeout(()=>toast.remove(),15000);
     });
+    const roundToasts=new Map();
+    window.easyIPC.on('activity-round-status',(_event,id,message)=>{
+      roundToasts.get(id)?.remove();
+      const toast=document.createElement('button');
+      toast.className='activity-toast';
+      toast.dataset.guest=String(id);
+      toast.textContent=message+' · 点击停止或关闭';
+      toast.onclick=()=>{ipcRenderer.invoke('activity-round',id,{action:'stop'}).catch(()=>{});toast.remove();};
+      reminders.appendChild(toast);
+      roundToasts.set(id,toast);
+      setTimeout(()=>{if(roundToasts.get(id)===toast)roundToasts.delete(id);toast.remove();},48000);
+    });
     let dailyEnabled = false;
     function setDailyEnabled(enabled) {
       dailyEnabled = enabled !== false; btnDaily.hidden = false;

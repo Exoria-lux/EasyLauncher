@@ -87,6 +87,7 @@
       const w={start:Date.now()+60000,end:Date.now()+120000};
       const activity={token:'one',windows:{arena:w,battlefield:w},value:{arena:false,battlefield:true,war:'',cross:'',beast:'',fox:''}};
       panel.open({activitiesOnly:true,guestId:1,invoke:async(channel,id,value)=>{
+        if(channel==='activity-round'){saved={id,...value};return;}
         check(channel==='timed-activities' && id===1,'isolated activity channel');
         if(!value && blockRead)return new Promise(resolve=>{finishRead=()=>resolve({...activity,token:'stale'});});
         if(value)saved=value;
@@ -119,6 +120,14 @@
       await tick();
       check(saved.value.beastCount===2 && !saved.value.foxDays.includes(1),'weekly reminders and manual count');
       check(saved.value.fox==='20:00' && saved.token==='one','save reminder');
+      const native=get('[data-kind=fox][data-round=native]');
+      check(!document.querySelector('[data-kind=beast][data-round=native]'),'native mode only for fox');
+      window.confirm=()=>false;
+      native.click();
+      check(!saved.action,'cancel does not start round');
+      window.confirm=()=>true;
+      native.click();
+      check(saved.id===1&&saved.kind==='fox'&&saved.action==='native'&&saved.token==='one','round tied to original tab');
       result.textContent = 'passed';
     } catch (error) {
       result.textContent = String(error);

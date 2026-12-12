@@ -149,3 +149,16 @@ test('waiting capture cancels on battle end even without a click',async t=>{
  assert.equal(args.service.state(args.guest).mode,'idle');
  assert.equal(fs.existsSync(file),false);
 });
+test('resize or zoom during capture cannot replace an earlier tap',async t=>{
+ for(const change of [{width:1600},{height:900},{zoom:1.25}]){
+  const {args,learn,file}=mock(t);
+  await learn('enter');
+  const before=fs.readFileSync(file,'utf8');
+  await assert.rejects(learn('enter',()=>{
+   args.guest.executeJavaScript=async()=>({width:1200,height:800,...change});
+   args.guest.getZoomFactor=()=>change.zoom||1;
+  }),/尺寸或缩放/);
+  assert.equal(fs.readFileSync(file,'utf8'),before);
+  assert.equal(args.service.state(args.guest).mode,'idle');
+ }
+});

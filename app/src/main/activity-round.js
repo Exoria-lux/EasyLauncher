@@ -120,15 +120,22 @@ class ActivityRounds {
   const task=async()=>{
    const state=await read();
    if(!Number.isInteger(state.contextId))throw Error('无法识别当前游戏页面');
-   const viewport=await guest.executeJavaScript('({width: innerWidth, height: innerHeight})');
+   const size=()=>guest.executeJavaScript('({width: innerWidth, height: innerHeight})');
+   const viewport=await size();
    const zoom=guest.getZoomFactor();
    check();
    if(action==='enter'||action==='leave'){
     const battle=action==='leave';
     if(state.battling!==battle||state.fighting!==battle||(battle&&(!Number.isInteger(state.type)||state.type<=0)))
      throw Error(battle?'请在目标战斗中录制撤退':'请在活动地图中录制开战');
+    const verifySize=async()=>{
+     const current=await size();
+     check();
+     if(current.width!==viewport.width||current.height!==viewport.height||guest.getZoomFactor()!==zoom)
+      throw Error('录制期间窗口尺寸或缩放变化，请重新录制');
+    };
     const verifyCapture=async()=>{
-     const current=await read();
+     const [current]=await Promise.all([read(),verifySize()]);
      if(current.contextId!==state.contextId || current.scene!==state.scene ||
         current.battling!==battle || current.fighting!==battle || (battle&&current.type!==state.type))
       throw Error('录制期间场景或战斗状态变化，请重新录制');
@@ -147,6 +154,8 @@ class ActivityRounds {
       if(this.jobs.get(guest)===job)notify('请在游戏中单击一次'+(battle?'撤退':'目标头像')+'，操作会实际生效');
      }).catch(reject);
     });
+    check();
+    await verifySize();
     check();
     if(actions.length!==2 || Math.abs(actions[1].x-actions[0].x)>.005 ||
        Math.abs(actions[1].y-actions[0].y)>.005)throw Error('请只单击一次，不要拖动');

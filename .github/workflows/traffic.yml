@@ -31,12 +31,14 @@ jobs:
           GH_TOKEN: ${{ secrets.TRAFFIC_READ_TOKEN }}
         run: |
           cd "$RUNNER_TEMP"
-          if [[ -n "$GH_TOKEN" ]] && gh api "repos/$GITHUB_REPOSITORY/traffic/clones?per=day" > clones.json && gh api "repos/$GITHUB_REPOSITORY/traffic/views?per=day" > views.json; then
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::warning::TRAFFIC_READ_TOKEN is not available in the traffic environment. Keeping existing traffic history."
+          elif gh api "repos/$GITHUB_REPOSITORY/traffic/clones?per=day" > clones.json && gh api "repos/$GITHUB_REPOSITORY/traffic/views?per=day" > views.json; then
             for metric in clones views; do
               echo "$metric=$(jq -c . "$metric.json")" >> "$GITHUB_OUTPUT"
             done
           else
-            echo "::warning::Check the traffic environment read token. Keeping existing traffic history."
+            echo "::warning::Traffic API request failed. Check token permissions or expiry. Keeping existing traffic history."
           fi
   archive:
     needs: read
@@ -66,6 +68,13 @@ jobs:
           cd "$RUNNER_TEMP"
           gh api "repos/$GITHUB_REPOSITORY" --jq .created_at > created
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > releases.json
+          # A persistent copy survives artifact expiry.
+          remote="https://github.com/$GITHUB_REPOSITORY.git"
+          ref="$(git ls-remote --heads "$remote" refs/heads/traffic-data)"
+          if [[ -n "$ref" ]]; then
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GITHUB_REPOSITORY/contents/history.json?ref=traffic-data" > published-history.json
+          fi
           python3 archive.py
 
       - name: Save daily history
@@ -75,3 +84,51 @@ jobs:
           path: ${{ runner.temp }}/report/
           if-no-files-found: error
           retention-days: 90
+
+  publish:
+    needs: archive
+    if: github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish generated statistics to traffic-data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/traffic-report"
+          store="$RUNNER_TEMP/traffic-git"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "traffic-history-$GITHUB_RUN_ATTEMPT" --dir "$report"
+          git init --bare "$store"
+          git -C "$store" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          gh auth setup-git --hostname github.com
+          git -C "$store" config user.name 'github-actions[bot]'
+          git -C "$store" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          ref="$(git -C "$store" ls-remote --heads origin refs/heads/traffic-data)"
+          parent=()
+          if [[ -n "$ref" ]]; then
+            git -C "$store" fetch --no-tags origin refs/heads/traffic-data
+            parent=(-p "$(git -C "$store" rev-parse FETCH_HEAD)")
+          fi
+          # Never check out a branch or execute any files from it. Construct a tree
+          # containing only generated report files, and never force-push.
+          tree="$(
+            for name in README.md history.json traffic.svg clones.csv views.csv; do
+              if [[ -f "$report/$name" && ! -L "$report/$name" ]]; then
+                hash="$(git -C "$store" hash-object -w "$report/$name")"
+                printf '100644 blob %s\t%s\n' "$hash" "$name"
+              elif [[ "$name" != *.csv ]]; then
+                exit 1
+              fi
+            done | git -C "$store" mktree
+          )"
+          if [[ ${#parent[@]} -ne 0 ]] && [[ "$tree" == "$(git -C "$store" rev-parse 'FETCH_HEAD^{tree}')" ]]; then
+            echo "Statistics unchanged."
+            exit 0
+          fi
+          commit="$(git -C "$store" commit-tree "$tree" "${parent[@]}" -m 'Update repository statistics')"
+          git -C "$store" push origin "$commit:refs/heads/traffic-data"

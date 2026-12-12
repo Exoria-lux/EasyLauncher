@@ -58,18 +58,47 @@ def metric_panel(rows, title, color, offset, first, last):
     return "".join(parts) + "</g>"
 
 
-def traffic_chart(clones, views):
+def traffic_chart(clones, views, downloads, updated, as_of):
     first = min(min(clones), min(views))
     last = max(max(clones), max(views))
     panels = metric_panel(clones, "累计克隆次数", "#007b70", 0, first, last)
     panels += metric_panel(views, "累计页面浏览量", "#465db2", 456, first, last)
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 896 328" role="img">
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 896 406" role="img">
 <title>已记录的克隆次数与浏览量，{first} 至 {last} UTC</title>
 <style>text{{font-family:Inter,"Noto Sans CJK SC","Microsoft YaHei",sans-serif}} .label{{font-size:17px;font-weight:600}} .total{{font-size:50px;font-weight:700}} .tick{{font-size:13px;fill:#516276}}</style>
 <g fill="#192f45">{panels}</g>
+{download_footer(downloads, updated, as_of)}
 </svg>
 '''
 
+
+def download_footer(downloads, updated, as_of):
+    status = f"流量数据截至 {as_of} UTC" if as_of else "尚未采集克隆和浏览数据"
+    return f'''<g transform="translate(0,340)">
+    <rect x="1" y="1" width="894" height="64" rx="12" fill="white" stroke="#d5dee7"/>
+    <text x="24" y="28" font-size="15" font-weight="600" fill="#192f45">补丁累计下载</text>
+    <text x="24" y="51" font-size="22" font-weight="700" fill="#192f45">{downloads:,} 次</text>
+    <text x="870" y="27" text-anchor="end" class="tick">{status}</text>
+    <text x="870" y="48" text-anchor="end" class="tick">报告更新 {updated} UTC · 不代表独立用户数</text>
+    </g>'''
+
+
+def unavailable_chart(downloads, updated):
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 896 406" role="img">
+    <title>仓库流量尚未采集，已记录补丁下载量</title>
+    <style>text{{font-family:Inter,"Noto Sans CJK SC","Microsoft YaHei",sans-serif}} .tick{{font-size:13px;fill:#516276}}</style>
+    <rect x="1" y="1" width="438" height="326" rx="14" fill="white" stroke="#d5dee7"/>
+    <rect x="457" y="1" width="438" height="326" rx="14" fill="white" stroke="#d5dee7"/>
+    <g fill="#192f45" text-anchor="middle">
+    <text x="220" y="80" font-size="22" font-weight="600">累计克隆次数</text>
+    <text x="676" y="80" font-size="22" font-weight="600">累计页面浏览量</text>
+    <text x="220" y="175" font-size="40">—</text>
+    <text x="676" y="175" font-size="40">—</text>
+    <text x="220" y="235" class="tick">等待 GitHub Traffic 数据</text>
+    <text x="676" y="235" class="tick">等待 GitHub Traffic 数据</text>
+    </g>
+    {download_footer(downloads, updated, None)}
+    </svg>'''
 
 def update(data, releases, today, created, snapshots):
     assets = data.setdefault("assets", {})
@@ -114,9 +143,12 @@ def update(data, releases, today, created, snapshots):
             series.append(rows)
         if all(series):
             lines.append(f"\n归档期累计克隆 {sum(v[0] for v in series[0].values()):,} 次，浏览 {sum(v[0] for v in series[1].values()):,} 次。")
-            files["traffic.svg"] = traffic_chart(*series)
+            files["traffic.svg"] = traffic_chart(*series, downloads, today, data["as_of"])
             lines += ["", "![归档期累计及每日新增](traffic.svg)", "",
                       "曲线只统计已记录日期，最后一天为暂计。去重数不能按日相加。"]
+    if "traffic.svg" not in files:
+        files["traffic.svg"] = unavailable_chart(downloads, today)
+        lines += ["", "![归档期累计及每日新增](traffic.svg)"]
     lines += ["", "按补丁附件 ID 累计已观测下载次数，重复下载也会计数。克隆和下载均不能代表用户人数。"]
     files["README.md"] = "\n".join(lines)+"\n"
     files["history.json"] = json.dumps(data, sort_keys=True, indent=2)+"\n"
@@ -155,6 +187,13 @@ def previous(get_data=get):
                 if not isinstance(data, dict) or not data.get("downloads"):
                     raise ValueError("Incomplete history")
                 return data
+    published = Path("published-history.json")
+    if published.exists():
+        data = json.loads(published.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not data.get("downloads"):
+            raise ValueError("Incomplete published history")
+        print("Restoring history from traffic-data branch.")
+        return data
     print("::warning::No previous artifact available. Starting a new history segment.")
     return {}
 

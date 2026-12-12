@@ -72,5 +72,54 @@ class Traffic(unittest.TestCase):
         self.assertEqual(data['clones'][str(today)],[7,3])
 
 
+    def test_chart_without_traffic_does_not_invent_zero_counts(self):
+        from xml.etree import ElementTree
+        today = date(2026, 12, 12)
+        data = {}
+        assets = [{"id": 1, "name": "EasyLauncher-1.4.1-update-v1.4.4.zip", "download_count": 12}]
+        report = update(data, [{"assets": assets}], today, today, None)
+        chart = report["traffic.svg"]
+        ElementTree.fromstring(chart)
+        self.assertIn("尚未采集克隆和浏览数据", chart)
+        self.assertIn("12 次", chart)
+        self.assertNotIn("clones", data)
+        self.assertNotIn("views", data)
+        self.assertNotIn("clones.csv", report)
+        self.assertNotIn("views.csv", report)
+
+    def test_chart_keeps_last_successful_traffic_when_read_fails(self):
+        from xml.etree import ElementTree
+        today = date(2026, 12, 12)
+        data = {}
+        snapshots = {m: {"count": 7, "uniques": 3, m: [
+            {"timestamp": str(today), "count": 7, "uniques": 3}
+        ]} for m in ("clones", "views")}
+        update(data, [], today, today, snapshots)
+        report = update(data, [], date(2026, 12, 13), today, None)
+        chart = report["traffic.svg"]
+        ElementTree.fromstring(chart)
+        self.assertIn("流量数据截至 2026-12-12 UTC", chart)
+        self.assertIn("报告更新 2026-12-13 UTC", chart)
+        self.assertIn("累计克隆 7 次，浏览 7 次", report["README.md"])
+        self.assertNotIn("2026-12-13", data["clones"])
+
+    def test_restore_from_published_branch_after_artifact_expiry(self):
+        import os
+        from tempfile import TemporaryDirectory
+        old = Path.cwd()
+        data = {"downloads": {"2026-12-12": 12}, "assets": {"1": 12}}
+        with TemporaryDirectory() as folder, patch.dict("os.environ", GITHUB_REPOSITORY="a/b"):
+            try:
+                os.chdir(folder)
+                Path("published-history.json").write_text(json.dumps(data), encoding="utf-8")
+                restore = update.__globals__["previous"]
+                self.assertEqual(restore(lambda _: '{"workflow_runs":[]}'), data)
+                Path("published-history.json").write_text("{}", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    restore(lambda _: '{"workflow_runs":[]}')
+            finally:
+                os.chdir(old)
+
+
 if __name__=='__main__':
     unittest.main()

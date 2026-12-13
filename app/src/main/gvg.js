@@ -35,6 +35,7 @@ class Gvg {
   }
   finish(entry,reason) {
     this.attempt=null;
+    this.lateEntry=null;
     const label=(entry.kind==='cross'?'跨服忍战':'忍界大战')+'第 '+entry.round+' 轮';
     if(reason==='inside') {
       entry.message=label+'已进入';
@@ -63,6 +64,7 @@ class Gvg {
     };
     if(this.day!==w.day) {
       this.day=w.day;
+      this.lateEntry=null;
       for(const [key,entry] of this.history)if(entry.day!==w.day)this.history.delete(key);
       this.attempt=null;
       this.request=null;
@@ -92,6 +94,8 @@ class Gvg {
         if(elapsed<CONFIRM_MS){delay=1000;return;}
         this.attempt=null;
         if(entry.count>MAX_RETRIES)return this.finish(entry,'failed');
+        // The view may open after result polling has timed out.
+        this.lateEntry=entry;
         this.message='未确认进场，等待重新检查资格';
         delay=Math.max(0,RETRY_MS-elapsed);
         return;
@@ -107,6 +111,9 @@ class Gvg {
       this.request=null;
       if(result==='inside:cross'||result==='inside:war') {
         const kind=result.slice(7);
+        const late=this.lateEntry;
+        if(late?.kind===kind && late.contextId===contextId && !late.message &&
+           this.history.get(kind+':'+late.round)===late)return this.finish(late,'inside');
         this.message=kind==='cross'?'跨服战场已打开':'普通战场已打开';
         return;
       }
@@ -116,6 +123,7 @@ class Gvg {
         return;
       }
       const [,round,war,cross]=ready;
+      if(this.lateEntry?.round!==round)this.lateEntry=null;
       const kind=this.mode!=='war' && cross==='1'?'cross':this.mode!=='cross' && war==='1'?'war':null;
       const key=kind+':'+round;
       if(!kind){this.message='当前不可进入';return;}
@@ -125,6 +133,7 @@ class Gvg {
       if(entry.count>MAX_RETRIES)return this.finish(entry,'failed');
       // Reserve before dispatch so a lost response or another tab cannot cause an extra entry.
       const attempt={...entry,id,contextId,at:now,count:entry.count+1};
+      this.lateEntry=null;
       this.history.set(key,attempt);
       this.attempt=attempt;
       const sent=await call('enter',kind,id);

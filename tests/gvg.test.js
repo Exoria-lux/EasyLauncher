@@ -62,6 +62,30 @@ test('prefer eligible cross, retry unconfirmed entry and only deduplicate confir
   await step('ready:2:10','sent');
   assert.deepEqual(events.filter(e=>e.action==='enter').map(e=>e.kind),['cross','cross','war']);
 });
+test('a late battlefield opening after timeout completes only the matching round',async()=>{
+  for(const kind of ['war','cross']){
+    const {step,events,g}=fixture(kind);
+    await step('pending');
+    await step('ready:3:11','sent');
+    for(let i=0;i<10;i++)await step('pending');
+    await step('inside:'+kind);
+    await step('pending');
+    await step('ready:3:11');
+    assert.match(g.message,/第 3 轮已进入/);
+    await step('pending');
+    await step('ready:4:11','sent');
+    assert.equal(events.filter(e=>e.action==='enter').length,2);
+  }
+});
+test('a different battlefield does not confirm the timed-out request',async()=>{
+  const {step}=fixture('war');
+  await step('pending');
+  await step('ready:1:10','sent');
+  for(let i=0;i<10;i++)await step('pending');
+  await step('inside:cross');
+  await step('pending');
+  await step('ready:1:10','sent');
+});
 test('capacity wording matches battle tips but not inventory or generic failures',()=>{
   const source=require('fs').readFileSync(require.resolve('../scripts/gvg/EasyGvg.as'),'utf8');
   const pattern=source.match(/return \/(.+)\/\.test\(text\)/)[1];

@@ -167,7 +167,7 @@ class DailyQueue {
   if(!this.active || epoch!==this.epoch)return;
   this.current=this.runItems[++this.index];
   if(!this.current){
-   if(!this.didRun){
+   if(!this.didRun && (!this.trustAfter || this.retry)){
     this.active=false;this.summary=this.retry?'重试项今日已完成':'今日已全部完成';this.add('全部跳过，未进入托管','skipped');return;
    }
    if(this.trustAfter && !this.retry){

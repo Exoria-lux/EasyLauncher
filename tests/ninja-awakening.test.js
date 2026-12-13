@@ -296,3 +296,68 @@ test('service only accepts official HTTPS guests and releases a stopped preview'
   assert.equal(owner.listenerCount('blur'), 0);
   assert.equal(guest.listenerCount('did-start-navigation'), 0);
 });
+
+test('a mid-list Flash roster ignoring wheel and arrow until hover rewinds before awakening', async () => {
+  for (const accepted of ['wheel','arrow']) {
+    const f = fixture();
+    const act = f.io.act, events = [];
+    f.io.act = (page, action, card) => {
+      events.push(action);
+      if (action.startsWith('hover-')) return;
+      if (action.endsWith('-up')) {
+        const expected = accepted === 'wheel' ? 'hover-list-up' : 'hover-arrow-up';
+        if (action !== accepted + '-up' || events.at(-2) !== expected) return;
+      }
+      act(page, action, card);
+    };
+    const result = await runBatch(f.io);
+    assert.deepEqual(events.slice(0,4), ['wheel-up','arrow-up','hover-list-up','wheel-up']);
+    assert.equal(result.confirmed,3);
+    assert.deepEqual(f.calls.filter(c=>c[0]==='quick-awaken').map(c=>c[1]),[1,3,4]);
+  }
+});
+
+test('a stuck middle thumb cannot authorize a click or unbounded retries', async () => {
+  const f = fixture(), actions = [];
+  f.io.act = (_, action) => actions.push(action);
+  const result = await runBatch(f.io);
+  assert.match(result.message,/边界/);
+  assert.deepEqual(actions,['wheel-up','arrow-up','hover-list-up','wheel-up','hover-arrow-up','arrow-up']);
+  assert.equal(result.confirmed,0);
+});
+
+test('hover positions the pointer without clicking or moving away', () => {
+  const events = [], guest = {sendInputEvent:e=>events.push(e)};
+  const page = {layout:{x0:0,y0:0,scale:1},frame:{width:1440,height:810}};
+  for (const cmd of ['hover-list-up','hover-arrow-up','hover-arrow-down']) sendRosterInput(guest,page,1440,810,cmd);
+  assert.deepEqual(events.map(e=>[e.type,e.x,e.y]),[
+    ['mouseMove',1111,489],['mouseMove',1349,234],['mouseMove',1349,773]
+  ]);
+});
+
+test('delayed movement during hover is measured without another wheel event', async () => {
+  const f = fixture(), act = f.io.act, actions = [];
+  let delayed = true;
+  f.io.act = (page, action, card) => {
+    actions.push(action);
+    if (!delayed) return act(page,action,card);
+    if (action === 'hover-list-up') {
+      delayed = false;
+      act(page,'wheel-up');
+    }
+  };
+  assert.equal((await runBatch(f.io)).confirmed,3);
+  assert.deepEqual(actions.slice(0,6),['wheel-up','arrow-up','hover-list-up','wheel-up','arrow-up','select']);
+});
+
+test('scrollbar tolerates a shifted blue thumb but rejects a single stray blue column', () => {
+  const frame = {width:1440,height:810,data:Buffer.alloc(1440*810*4)};
+  const layout = {x0:0,y0:0,scale:1};
+  const paint = x => {
+    for (let y=291;y<308;y++) frame.data.set([165,105,0,255],(y*1440+x)*4);
+  };
+  paint(1345);
+  assert.equal(vision.scrollThumb(frame,layout), null);
+  paint(1346); paint(1347); paint(1348);
+  assert.deepEqual(vision.scrollThumb(frame,layout),{start:291,length:17});
+});

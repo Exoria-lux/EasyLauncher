@@ -12,10 +12,20 @@
     const state = {configurationId: 'default', configurations: [{id:'default', name:'测试'}],
       planRevision: 1, items: ['escort', 'wanted', 'survival', 'team-dungeon'].map(type => ({type, enabled: true,
         options: window.EasyDailyTasks.normalize(type)})), results: {}, activity: []};
-    let saves = 0, deletion;
+    let saves = 0, timedSaves = 0, deletion;
     async function invoke(channel, action, id, payload) {
+      if(channel==='timed-activities'){
+        if(id?.value){
+          check(id.token==='mixed'&&!('items' in id.value),'no queue data in activity settings');
+          check(id.value.autoWar&&!id.value.autoCross,'save separate gvg toggles');
+          timedSaves++;
+        }
+        const w={start:Date.now()+60000,end:Date.now()+120000};
+        return {token:'mixed',windows:{arena:w,battlefield:w},value:{arena:false,battlefield:true}};
+      }
       if (action === 'delete') deletion = payload;
       if (action === 'save') {
+        check(!('beastCapture' in payload),'no timed settings in daily saves');
         state.items = payload.items;
         state.planRevision++;
         saves++;
@@ -33,6 +43,27 @@
     }
     try {
       await open('escort');
+      check(!get('.activity-toggle')&&get('.daily-plan-count').textContent==='10 项','combined count');
+      check(get('.timed-overview').textContent.includes('已开启 1 项'),'separate timed count');
+      get('.daily-add-toggle').click();
+      check(get('.daily-add-toggle').textContent==='收起','shelf is not a submit action');
+      get('[data-library=timed]').click();
+      check(get('.daily-shelf-cards').hidden&&get('[data-timed=fox]').textContent.includes('手动启动'),'timed library');
+      get('[data-timed=autoWar]').click();
+      check(get('[data-activity=autoWar]').open&&!get('[name=autoWar]').checked&&!get('[name=autoCross]').checked,'gvg opt-in');
+      get('[name=autoWar]').click();
+      check(get('[data-activity=autoWar] [data-state]').textContent==='待保存','gvg pending');
+      get('.daily-add-toggle').click();
+      get('[data-timed=beast]').click();
+      check(get('[data-activity=beast]').open&&get('.daily-shelf').hidden&&!saves,'jump without queue edits');
+      get('[name=battlefield]').click();
+      check(get('[data-activity=battlefield] [data-state]').textContent==='待保存','staged settings labelled');
+      check(get('.timed-overview').textContent.includes('已开启 1 项'),'draft must not alter saved status');
+      get('.activity-view button[type=submit]').click();
+      await tick();
+      check(timedSaves===1&&saves===0,'activity save isolated from daily queue');
+      get('[data-activity=beast]').open=false;
+      get('[data-activity=autoWar]').open=false;
       const formation = () => get('[data-focus="escort-formation"]');
       formation().click();
       const first = get('[data-field="formation"][data-choice="1"]');
@@ -77,6 +108,7 @@
       check(deletion.expectedId === 'default' && deletion.expectedRevision === verifiedRevision, 'delete uses the revision shown when the dialog opened');
       state.active = true;
       await open('wanted');
+      check(!get('.daily-add-toggle').disabled,'timed library remains available during a run');
       check(!get('.daily-choice') && !!get('.daily-choice-disabled:disabled'), 'running queue locks fields');
       let saved, poll, finishRead, blockRead=false;
       const realInterval=window.setInterval;
@@ -95,39 +127,45 @@
         return activity;
       }});
       await tick();
-      check(get('.daily-workspace').hidden && get('[name=battlefield]').checked,'activities without daily');
+      check(get('.timed-only') && !get('.daily-monitor').getClientRects().length && get('[name=battlefield]').checked,'activities without daily');
       check(get('.activity-view').textContent.includes('未经测试'),'fox test status');
       window.setInterval=realInterval;
-      check(get('.activity-guide p').textContent.includes('抓捕'),'entry guide survives first read');
+      check(!document.querySelector('[data-round=native],[name=beastCount]'),'no recordings or manual quotas');
       check(get('.activity-view p[role=status]').textContent==='','loading status cleared');
       blockRead=true;
       for(let i=0;i<15;i++)poll();
       check(!!finishRead,'poll delayed');
-      get('[name=fox]').value='20:00';
-      get('[data-start=beast]').click();
-      check(get('[data-timer=beast]').textContent.includes('秒'),'manual countdown');
-      get('[data-reward=beast]').click();
+      check(!document.querySelector('[name=fox],[name=beastAuto],[name=war],[name=cross]'),'no reminder settings');
+      check(!get('[name=retreat]').checked,'fox retreat defaults off');
+      get('.activity-view button[type=submit]').click();
       await tick();
       finishRead();
       await tick();
       check(!get('.activity-view fieldset').disabled,'stale response cannot disable the form');
-      check(get('.activity-guide p').textContent.includes('抓捕'),'reward status preserves guide');
-      check(saved.reward==='beast' && !saved.value && get('[name=fox]').value==='20:00','independent progress save');
-      check(get('[name=beastCount][value="1"]').checked,'one confirmed');
-      get('[name=fox1]').click();
-      get('[name=beastCount][value="2"]').click();
+      check(saved.token==='one','settings saved for bound role');
+      check(!saved.value.beastCapture&&get('[data-schedule]').hidden,'capture defaults off');
+      get('[name=beastCapture]').click();
+      check(!get('[data-schedule]').hidden&&get('[data-reservation]').hidden,'automatic recognition by default');
+      get('[name=beastMode][value=manual]').click();
+      check(!get('[data-reservation]').hidden,'manual schedule visible');
+      get('[data-day="0"]').click();
+      get('[name=captureTime]').value='19:35';
+      window.confirm=()=>false;
+      get('.activity-view button[type=submit]').click();
+      check(!saved.value.beastCapture,'declining consent does not save automatic capture');
+      window.confirm=()=>true;
       get('.activity-view button[type=submit]').click();
       await tick();
-      check(saved.value.beastCount===2 && !saved.value.foxDays.includes(1),'weekly reminders and manual count');
-      check(saved.value.fox==='20:00' && saved.token==='one','save reminder');
-      const native=get('[data-kind=fox][data-round=native]');
-      check(!document.querySelector('[data-kind=beast][data-round=native]'),'native mode only for fox');
+      check(saved.value.beastCapture&&saved.value.beastMode==='manual'&&saved.value.captureDays.join()==='0'&&saved.value.captureTime==='19:35','manual schedule saved');
+      const fox=get('[data-round=auto][data-kind=fox]');
+      check(get('[data-round=auto][data-kind=beast]') && fox,'automatic actions');
       window.confirm=()=>false;
-      native.click();
+      fox.click();
       check(!saved.action,'cancel does not start round');
+      get('[name=retreat]').click();
       window.confirm=()=>true;
-      native.click();
-      check(saved.id===1&&saved.kind==='fox'&&saved.action==='native'&&saved.token==='one','round tied to original tab');
+      fox.click();
+      check(saved.id===1&&saved.kind==='fox'&&saved.action==='auto'&&saved.retreat===true&&saved.token==='one','retreat tied to original tab');
       result.textContent = 'passed';
     } catch (error) {
       result.textContent = String(error);

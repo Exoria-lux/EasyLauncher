@@ -52,6 +52,6 @@ body:
     id: actual
     attributes:
       label: 实际表现与日志
-      description: 发生了什么？如有报错弹窗、截图或 `data/logs/EasyLauncher.log` 相关片段请一并附上
+      description: 请描述实际表现，可粘贴启动器「数据管理 → 反馈错误」中的脱敏报告。请勿上传完整日志或账号资料。
     validations:
       required: true

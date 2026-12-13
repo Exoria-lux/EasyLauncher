@@ -95,14 +95,14 @@
     function clearActivityReminders(id){
       for(const item of Array.from(reminders.children))if(item.dataset.guest===String(id))item.remove();
     }
-    window.easyIPC.on('activity-reminder',(_event,id,label)=>{
-      if(!label)return clearActivityReminders(id);
+    window.easyIPC.on('gvg-status',(_event,id,text)=>{
+      if(!text)return clearActivityReminders(id);
       const tab=tabs.find(item=>guestIdFor(item)===id);
       if(!tab)return;
       const toast=document.createElement('button');
       toast.className='activity-toast';
       toast.dataset.guest=String(id);
-      toast.textContent=(tab.name||'标签 '+id)+' · '+label+' 到提醒时间了　×';
+      toast.textContent=(tab.name||'标签 '+id)+' · '+text+'　×';
       toast.onclick=()=>toast.remove();
       reminders.appendChild(toast);
       setTimeout(()=>toast.remove(),15000);

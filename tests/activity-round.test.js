@@ -48,7 +48,7 @@ function mock(t){
  const api=guest.debugger=new EventEmitter();
  const sent=[];
  const flags={...idle};
- const movie={easySealedNinja:()=>JSON.stringify({...flags,status:'ok',moving:false,village:false}),
+ const movie={easyBossActivity:()=>'inside:42',easySealedNinja:()=>JSON.stringify({...flags,status:'ok',moving:false,village:false}),
   easyBattleReplay:()=>JSON.stringify({...flags,status:'ok',replay:false})};
  api.sendCommand=async(method,args)=>{
   if(method==='Runtime.evaluate'&&args.returnByValue){
@@ -161,4 +161,29 @@ test('resize or zoom during capture cannot replace an earlier tap',async t=>{
   assert.equal(fs.readFileSync(file,'utf8'),before);
   assert.equal(args.service.state(args.guest).mode,'idle');
  }
+});
+
+test('automatic battle requires calibrated dimensions and no recorded taps',async t=>{
+ const {args,runner,sent,file}=mock(t);
+ await assert.rejects(runner.run({...args,action:'auto',notify(){}}),/16:9/);
+ assert.equal(fs.existsSync(file),false);
+ assert.deepEqual(sent,[]);
+ assert.equal(runner.jobs.size,0);
+});
+
+test('fox requires explicit retreat and positive activity identity before touching a battle',async t=>{
+ const {args,runner,movie,flags}=mock(t);
+ t.mock.method(Date,'now',()=>Date.parse('2026-12-17T12:21:00Z'));
+ Object.assign(flags,battle,{type:9999});
+ const clicks=[];
+ args.guest.sendInputEvent=e=>clicks.push(e);
+ args.guest.executeJavaScript=async()=>({width:1440,height:810});
+ const run=retreat=>runner.run({...args,action:'auto',kind:'fox',retreat,notify(){}});
+ movie.easyBossActivity=()=>'busy';
+ assert.match(await run(true),/已跳过/);
+ movie.easyBossActivity=()=>'inside:42';
+ assert.match(await run(false),/不会自动撤退/);
+ movie.easyBossActivity=()=>'inside:43';
+ await assert.rejects(run(true),/未确认活动地图/);
+ assert.deepEqual(clicks,[]);
 });

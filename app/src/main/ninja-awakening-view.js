@@ -282,7 +282,9 @@ function emptyRosterTail(frame, layout) {
 function scrollThumb(f, l) {
   let start = 0, best = null;
   for (let y = 246; y <= 761; y++) {
-    const active = read(f, l, 1349, y, (r, g, b) => b > 123 && b > r + 55 && g > 80);
+    // The thin thumb may shift a few pixels after scaling. Require a band
+    // of blue in the track instead of relying on a single vertical line.
+    const active = count(f, l, 1344, y, 11, 1, (r, g, b) => b > 123 && b > r + 55 && g > 80) >= 3;
     if (active && !start) start = y;
     if (!active && start) {
       if (y - start >= 5 && (!best || y - start > best.length)) best = { start, length: y - start };

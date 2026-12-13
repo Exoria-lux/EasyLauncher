@@ -31,10 +31,14 @@ input, textarea, [contenteditable="true"] {
 .dialog-actions button { padding:8px 18px; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--text); cursor:pointer; }
 .dialog-actions .dialog-accept { background:var(--accent); color:var(--on-accent); border-color:transparent; }
 .brand img { box-sizing:border-box; padding:2px; border:1px solid #d6d8dc; border-radius:7px; background:#fff; }
+/* Black-gold: transparent tile with an inverted black-stroke icon on the black surface. */
+[data-theme=black-gold] .brand img { background:transparent; border-color:transparent; filter:invert(1); }
 select:disabled { opacity:.5; cursor:not-allowed; }
 
 :root { --on-accent:#fff; --selection:#e3e3e3; --selection-hover:#d9d9d9; --online:#20c875; --switch-off:#c9cbd0; --accent-hover:#0089e6; --surface:#f5f5f5; }
 [data-theme=dark] { --selection:#414141; --selection-hover:#4b4b4b; --online:#23d18b; --switch-off:#515155; --accent-hover:#159bf2; --surface:#1b1b1b; }
+/* Mirrors themes.js (tests/themes.test.js keeps the two in step); inline theme values still win. */
+[data-theme=black-gold] { --on-accent:#000000; --selection:#1b1812; --selection-hover:#272219; --online:#23d18b; --switch-off:#4a463d; --accent-hover:#e3c56e; --surface:#000000; }
 .game-card.primary { border-color:var(--line); }
 .game-card.primary:hover { border-color:var(--accent); background:var(--panel); box-shadow:0 3px 14px #00000008; }
 .game-card .arrow { color:var(--accent); }
@@ -90,3 +94,22 @@ input[type=checkbox]:disabled { opacity:.45; cursor:not-allowed; }
 .account-edit-field>span { display:block; margin-bottom:6px; color:var(--sub); font-size:11px; }
 .account-edit-field input { margin-bottom:0; }
 .account-edit-field input[readonly] { color:var(--sub); cursor:text; }
+
+/* Black-gold: lines are gold, so they cannot double as neutral hover fills. Hover and selection
+   use the warm near-blacks the theme delivers, and text colour comes from the theme rather than
+   the dark-scheme default. */
+[data-theme=black-gold] body { color:var(--text); }
+[data-theme=black-gold] ::selection { background:var(--selection-hover); color:var(--text); }
+[data-theme=black-gold] .info-button:hover, [data-theme=black-gold] .shortcut-control .info-button:hover { background:var(--selection-hover); }
+/* Black-gold: the switch knob sits on a gold track, so it takes the on-accent colour. */
+[data-theme=black-gold] input[type=checkbox]:checked::after { background:var(--on-accent); }
+/* Black-gold: the selection fill is barely visible on pure black, so selected tabs and pressed
+   toolbar buttons also get a dark-gold ring. Paint only; layout is unchanged. */
+[data-theme=black-gold] .tab.active { border-color:var(--btnBorder); }
+[data-theme=black-gold] .tab-sidebar-item.active, [data-theme=black-gold] .tbtn.active { box-shadow:inset 0 0 0 1px var(--btnBorder); }
+/* Black-gold: the hover border equals the resting border, so lift it to the bright accent. */
+[data-theme=black-gold] .account-sidebar-item:hover { border-color:var(--accent); }
+/* Black-gold: a disabled primary button must not remain a solid gold block. */
+[data-theme=black-gold] .account-sidebar-action-btn.open:disabled, [data-theme=black-gold] .account-sidebar-launch-all:disabled {
+  background:var(--selection); border-color:var(--btnBorder); color:var(--sub);
+}

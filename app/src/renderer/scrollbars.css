@@ -7,3 +7,9 @@
 .daily-shelf::-webkit-scrollbar-track { background:rgba(100,116,130,.12); border-radius:999px; }
 .daily-shelf::-webkit-scrollbar-thumb { background:rgba(100,116,130,.45); }
 .daily-shelf::-webkit-scrollbar-thumb:hover { background:rgba(100,116,130,.7); }
+/* Black-gold: slate thumbs read as grey-blue on pure black; use the theme's gold line instead. */
+[data-theme=black-gold] .scroll-edge-active::-webkit-scrollbar-thumb { background:var(--line,var(--btnBorder)); }
+[data-theme=black-gold] .scroll-edge-active::-webkit-scrollbar-thumb:hover { background:var(--accent); }
+[data-theme=black-gold] .daily-shelf::-webkit-scrollbar-track { background:transparent; }
+[data-theme=black-gold] .daily-shelf::-webkit-scrollbar-thumb { background:var(--border); }
+[data-theme=black-gold] .daily-shelf::-webkit-scrollbar-thumb:hover { background:var(--accent); }

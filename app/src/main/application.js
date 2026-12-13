@@ -125,7 +125,7 @@ function start({ app, paths, settings, resource }) {
     return { bg1: t.toolbarBg1, bg2: t.toolbarBg2, border: t.toolbarBorder, text: t.text, sub: t.sub,
       btnBg: t.toolbarBtn, btnHover: t.hover, btnBorder: t.toolbarBtnBorder, separator: t.toolbarSep, accent: t.accent,
       accentHover:t.accentHover, selection:t.selection, selectionHover:t.selectionHover, online:t.online, switchOff:t.switchOff, panel:t.panel, surface:t.bg,
-      gradient: t.bg, mode, followSystem: settings.get('followSystem') };
+      gradient: t.bg, mode, scheme: t.scheme, onAccent: t.onAccent, followSystem: settings.get('followSystem') };
   };
   const broadcast = (channel, ...args) => hosts.forEach(w => { if (!w.isDestroyed()) w.webContents.send(channel, ...args); });
   function sendSpeeds() {
@@ -638,7 +638,7 @@ function start({ app, paths, settings, resource }) {
         try { await speed.setMode(value); } catch(error) {settings.set(key,previous);throw error;}
         sendSpeeds();return settings.all();
       }
-      if (key === 'theme' && settings.get('followSystem')) throw new Error('请先关闭主题跟随系统，再选择浅色或暗色');
+      if (key === 'theme' && settings.get('followSystem')) throw new Error('请先关闭主题跟随系统，再选择外观模式');
       const previousShortcuts=settings.get('shortcuts');
       if(key==='shortcuts')boss.bind(shortcutKeys.validate(value)['boss-key']);
       try { settings.set(key, value); } catch(error) { if(key==='shortcuts')boss.bind(previousShortcuts['boss-key']);throw error; }

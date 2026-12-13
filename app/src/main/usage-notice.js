@@ -1,5 +1,6 @@
 'use strict';
 const path = require('path');
+const THEMES = require('./themes');
 
 const title = '使用声明';
 const paragraphs = Object.freeze([
@@ -8,7 +9,8 @@ const paragraphs = Object.freeze([
   '本软件按现状提供，作者不保证其稳定性、兼容性或持续可用。因使用本软件造成的账号限制、数据丢失或其他损失，在法律允许的范围内，作者不承担责任。依法应承担的责任不受本声明限制。'
 ]);
 
-function showNotice({ app, BrowserWindow, ipcMain, icon, dark }) {
+function showNotice({ app, BrowserWindow, ipcMain, icon, theme }) {
+  const colors = THEMES[theme] || THEMES.light;
   const win = new BrowserWindow({
     title: 'EasyLauncher · ' + title,
     icon,
@@ -18,7 +20,7 @@ function showNotice({ app, BrowserWindow, ipcMain, icon, dark }) {
     minHeight: 320,
     show: true,
     autoHideMenuBar: true,
-    backgroundColor: dark ? '#222222' : '#ffffff',
+    backgroundColor: colors.bg,
     webPreferences: {
       preload: path.join(__dirname, '../preload/usage-notice.js'),
       contextIsolation: true,
@@ -55,8 +57,13 @@ function showNotice({ app, BrowserWindow, ipcMain, icon, dark }) {
       failure = new Error('使用声明窗口无法加载（' + details.reason + '）');
       if (!win.isDestroyed()) win.destroy();
     });
+    // 浅色、暗色沿用系统色；其它主题（黑金）的配色由 themes.js 下发，渲染端写成 CSS 变量。
+    const palette = theme === 'light' || theme === 'dark' ? null : {
+      bg: colors.bg, text: colors.text, sub: colors.sub, line: colors.toolbarBorder, accent: colors.accent,
+      'accent-hover': colors.accentHover, 'on-accent': colors.onAccent
+    };
     win.loadFile(path.join(__dirname, '../renderer/usage-notice.html'), {
-      query: { text: JSON.stringify(paragraphs), dark: String(dark) }
+      query: { text: JSON.stringify(paragraphs), theme, scheme: colors.scheme, ...(palette ? { colors: JSON.stringify(palette) } : {}) }
     }).then(focusNotice).catch(error => {
       if (!win.isDestroyed()) {
         failure = error;

@@ -33,8 +33,8 @@ window.EasyDailyPanel=(()=>{
       <section class="queue-section">
        <h4 class="task-heading">日常任务 <span class="queue-count"></span><small>点击「开始运行」按顺序执行</small></h4>
        <div class="queue-options">
-     <label class="daily-trust-option" title="仅统计本机队列成功完成的相同任务和选项，按角色记录，北京时间零点重置。按奖励次数的组队副本会重新核对友情资格。全部跳过时不进入托管。"><input type="checkbox" class="daily-skip"> 跳过今日已完成的任务</label>
-     <label class="daily-trust-option" title="使用游戏内已配置的托管项目；当日首次托管可能消耗1张已有托管卡，不自动购买。"><input type="checkbox" class="daily-trust"> 完成后进入游戏托管</label>
+     <label class="daily-trust-option" title="仅统计本机队列成功完成的相同任务和选项，按角色记录，北京时间零点重置。按奖励次数的组队副本会重新核对友情资格。全部跳过时仍按下方托管开关执行。"><input type="checkbox" class="daily-skip"> 跳过今日已完成的任务</label>
+     <label class="daily-trust-option" title="普通运行即使全跳过也会进入托管，仅重试失败任务时除外。使用游戏内已配置的托管项目，当日首次托管可能消耗1张已有托管卡，不自动购买。"><input type="checkbox" class="daily-trust"> 完成后进入游戏托管</label>
        </div>
        <div class="daily-list"></div>
       </section>

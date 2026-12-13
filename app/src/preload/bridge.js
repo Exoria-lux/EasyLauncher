@@ -7,6 +7,7 @@ const receive = new Set(['accounts-update', 'accounts-changed', 'theme-update', 
   'audio-volume-update', 'game-info', 'game-authenticated', 'shortcuts-update', 'render-config-update', 'tab-display-mode-update', 'flash-quality-update', 'launch-account', 'window-blur', 'window-focus', 'window-minimized', 'window-restored', 'shortcut', 'config-result', 'operation-error']);
 const invoke = new Set(['launcher-state', 'set-setting', 'open-data', 'open-project-home', 'clear-cache', 'clear-video-cache', 'prepare-account', 'clear-login-environment', 'reorder-accounts', 'quit']);
 invoke.add('export-diagnostics');
+invoke.add('share-diagnostics');
 invoke.add('account-backups');
 invoke.add('refresh-game');
 invoke.add('ninja-awakening');

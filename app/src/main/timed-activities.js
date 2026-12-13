@@ -63,6 +63,15 @@ class Activities{
    controller.updateFairyActivity();
   }
  }
+ busy(controller,now){
+  const fairy=controller.fairyActivity;
+  const window=activityWindow(now);
+  // An armed timer can be waiting for next week. Only reserve this event's live window.
+  if(fairy.active && window.active && fairy.allowed(window.kind) && !fairy.completed.has(window.key))return true;
+  const quiz=controller.meowQuiz.state();
+  return quiz.active || quiz.starting || quiz.stopping ||
+   Object.values(controller.dailyQueue.services).some(task=>task.active||task.stopCount);
+ }
  canCapture(binding,now){
   return due(binding.value,now)&&this.roles?.[binding.key]?.captureDate!==beijingDate(now);
  }

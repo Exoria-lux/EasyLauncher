@@ -1,4 +1,5 @@
 'use strict';
+const { OFFICIAL, QQGAME } = require('./game-runtime');
 const crypto = require('crypto');
 const { normalizeUin, isQQGameHall } = require('./credentials');
 const { clearGameSessionStorage } = require('./game-partitions');
@@ -57,13 +58,16 @@ class OfficialSessions {
     if (this.pendingUnlinks.has(partition)) partition = undefined;
     // Explicit zone switch only. Never assign the source profile to the new card,
     // copy cookies or use a profile that already has tabs or pending opens.
-    const source = isQQGameHall(entry) ? 'qqgame' : 'website';
     const origin = qq && card.zoneId && card.zoneId !== zone && this.accounts.findZone(qq, card.zoneId);
     const switchingZone = !!(!role && mode !== 'temporary' && origin?.browserPartition &&
       origin.id === card.id && !this.wasRevoked(qq, card.zoneId, true, requestSerial) &&
-      !this.pendingUnlinks.has(origin.browserPartition) && !this.live.has(origin.browserPartition) &&
-      (!origin.loginRoute || origin.loginRoute.source === source));
-    if (switchingZone) partition = origin.browserPartition;
+      !this.pendingUnlinks.has(origin.browserPartition) && !this.live.has(origin.browserPartition));
+    if (switchingZone) {
+      partition = origin.browserPartition;
+      // 1.4.1 keeps a zone switch on the verified account's original entry.
+      if (origin.loginRoute) entry = origin.loginRoute.source === 'qqgame' ? QQGAME : OFFICIAL;
+    }
+    const source = isQQGameHall(entry) ? 'qqgame' : 'website';
     if (!partition && mode === undefined) {
       if (!this.choices.has(owner)) this.choices.set(owner, new Map());
       this.choices.get(owner).set(tabId, requestSerial);

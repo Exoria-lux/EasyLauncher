@@ -897,3 +897,25 @@ test('wrong QQ during new zone login invalidates the borrowed session', async ()
   await f.sessions.release(ctx);
   assert.deepEqual(f.erased,[a.plan.partition]);
 });
+
+test('switching to a new zone follows the confirmed entry even after changing preferences', async () => {
+  const { QQGAME } = require('../app/src/main/game-runtime');
+  for (const [source, saved, selected] of [['qqgame', QQGAME, OFFICIAL], ['website', OFFICIAL, QQGAME]]) {
+    const f = fixture(), owner = {}, a = f.open('remember');
+    f.sessions.confirm(a.ctx, qq, '1', 'one', null, null, {source, connect:'1'});
+    await f.sessions.release(a.ctx);
+    const role = f.accounts.findZone(qq,'1');
+    const plan = f.sessions.prepare(owner,'tab-1-1',role,{zoneId:'2'},undefined,selected);
+    assert.equal(plan.entry,saved);
+    assert.equal(plan.partition,a.plan.partition);
+    const url = new URL(plan.url);
+    assert.equal(url.searchParams.get('sFrom'),source);
+    assert.equal(url.searchParams.get('iUseQQConnect'),'1');
+    assert.equal(gameLocation(plan.url).zone,'2');
+    f.sessions.cancel(owner);
+    const temporary = f.sessions.prepare(owner,'tab-1-2',role,{zoneId:'2'},'temporary',selected);
+    assert.equal(temporary.url,selected);
+    assert.notEqual(temporary.partition,a.plan.partition);
+    f.sessions.cancel(owner);
+  }
+});

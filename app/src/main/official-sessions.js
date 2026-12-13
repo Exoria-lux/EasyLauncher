@@ -105,9 +105,11 @@ class OfficialSessions {
       if (route?.connect !== undefined) game.searchParams.set('iUseQQConnect', route.connect);
       url = game.href;
     }
-    const ticketSource = switchingZone ? origin : (partition === role?.browserPartition ? role : null);
-    const ticket = isFirstTab && remembered && mode !== 'temporary' ? ticketSource?.sessionTicket || null : null;
-    plans.set(tabId, { ctx, url, fallback: url !== entry ? entry : null, started: false, ticket, ticketQq: ticket ? qq : '' });
+    if (isFirstTab && remembered) {
+      const sourceRole = switchingZone ? origin : role;
+      if (sourceRole?.browserPartition === partition) ctx.pendingTicket = sourceRole.sessionTicket;
+    }
+    plans.set(tabId, { ctx, url, fallback: url !== entry ? entry : null, started: false });
     this.plans.set(owner, plans);
     ctx.uses++;
     return { partition, url, entry };
@@ -115,20 +117,30 @@ class OfficialSessions {
 
   async restoreTicket(owner, tabId) {
     const plan = this.plans.get(owner)?.get(tabId);
-    if (!plan || !plan.ticket || !plan.ticketQq || plan.ctx.revoked || this.pendingUnlinks.has(plan.ctx.partition)) return false;
-    const { ticket, ticketQq, ctx } = plan;
-    plan.ticket = null;
-    ctx.uses++;
-    try {
-      const alive = () => !ctx.revoked && this.live.get(ctx.partition) === ctx && !this.pendingUnlinks.has(ctx.partition) &&
-        this.plans.get(owner)?.get(tabId) === plan;
-      return await applySessionTicket(this.fromPartition(ctx.partition), ticket, ticketQq, Date.now() / 1000, alive);
-    } catch (_) {
-      this.log('恢复已保存的会话票据失败');
-      return false;
-    } finally {
-      await this.release(ctx);
+    if (!plan || plan.ctx.revoked || this.pendingUnlinks.has(plan.ctx.partition)) return false;
+    const { ctx } = plan;
+    if (ctx.pendingTicket && !ctx.restoring) {
+      const ticket = ctx.pendingTicket;
+      ctx.pendingTicket = null;
+      // Hold the partition until all writes settle. Closing one of several
+      // waiting tabs must neither cancel the others nor let them enter early.
+      ctx.uses++;
+      ctx.restoring = Promise.resolve().then(async () => {
+        const alive = () => ctx.uses > 1 && !ctx.revoked && !ctx.unverified.size &&
+          this.live.get(ctx.partition) === ctx && !this.pendingUnlinks.has(ctx.partition);
+        if (!alive()) return false;
+        return applySessionTicket(this.fromPartition(ctx.partition), ticket, ctx.qq, Date.now() / 1000, alive);
+      }).catch(() => {
+        this.log('恢复已保存的会话票据失败');
+        return false;
+      }).finally(() => {
+        ctx.restoring = null;
+        return this.release(ctx);
+      });
     }
+    if (!ctx.restoring) return false;
+    const restored = await ctx.restoring;
+    return restored && !ctx.revoked && this.plans.get(owner)?.get(tabId) === plan;
   }
 
   async captureTicket(ctx, ses, qq) {
@@ -183,7 +195,8 @@ class OfficialSessions {
 
   authorize(owner, partition, url) {
     const plan = [...(this.plans.get(owner)?.values() || [])].find(p =>
-      !p.started && !p.ctx.revoked && !p.ctx.unverified.size && p.ctx.partition === partition && p.url === url);
+      !p.started && !p.ctx.pendingTicket && !p.ctx.restoring &&
+      !p.ctx.revoked && !p.ctx.unverified.size && p.ctx.partition === partition && p.url === url);
     if (!plan) return false;
     plan.started = true;
     return true;

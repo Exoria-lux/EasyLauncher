@@ -289,7 +289,7 @@ function start({ app, paths, settings, resource }) {
       guest.on('did-start-navigation', (_event, url, inPage, isMainFrame) => {
         if (isMainFrame && !inPage && loginContext.remembered &&
             !(loginContext.qq && gameLocation(url)?.zone === loginContext.zone)) {
-          loginContext.unverified.add(guest);
+          if (!officialSessions.markUnverified(loginContext, guest)) guest.stop();
         }
         if (isMainFrame && !inPage) log(`游戏标签 ${guest.id}：开始加载 ${pageHost(url)}`);
       });
@@ -297,7 +297,7 @@ function start({ app, paths, settings, resource }) {
         if (!fallback || loginContext.revoked || guest.isDestroyed()) return;
         const entry = fallback(url);
         if (entry) {
-          if (loginContext.remembered) loginContext.unverified.add(guest);
+          if (!officialSessions.markUnverified(loginContext, guest)) return;
           officialSessions.clearStaleTicket(loginContext, guest.session).finally(() => {
             if (!loginContext.revoked && !guest.isDestroyed()) {
               guest.loadURL(entry).catch(() => log('返回官方登录入口失败'));
@@ -316,7 +316,7 @@ function start({ app, paths, settings, resource }) {
       requestRouter.attach(guest.session);
       guest.once('destroyed', () => {
         set.delete(guest);
-        if (loginContext.unverified.has(guest)) log('角色会话：关闭时尚未确认，撤销记忆');
+        if (loginContext.unverified.has(guest)) log('角色会话：关闭时尚未确认，暂停复用');
         officialSessions.release(loginContext, resetRole, guest);
         if (selectedGuests.get(win) === guest.id) selectedGuests.delete(win);
         if (fpsGuests.get(win) === guest) syncFpsMonitor(win);
@@ -1197,7 +1197,7 @@ function start({ app, paths, settings, resource }) {
       if (!ctx || ![OFFICIAL, QQGAME].includes(entry)) throw new Error('请先选择游戏标签');
       if (ctx.revoked) throw new Error('此标签的登录已撤销，请关闭标签，从原账号卡重新打开。');
       if (ctx.remembered) {
-        ctx.unverified.add(guest);
+        if (!officialSessions.markUnverified(ctx, guest)) throw Error('无法安全切换登录，请稍后重试');
         win.webContents.send('game-authenticated', guest.id, null, false, true);
       }
       await guest.loadURL(entry);

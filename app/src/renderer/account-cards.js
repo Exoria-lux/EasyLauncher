@@ -1,8 +1,8 @@
 'use strict';
 (function () {
   const escape = value => String(value || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const labels = { saved:'再次进入会打开这个区服原有的浏览器会话，是否需要登录由官方页面决定', missing:'可从这张卡打开官方登录页' };
-  const statusNames = { saved:'已记住此设备', missing:'官方登录' };
+  const labels = { review:'上次登录未确认。可以重新登录，仍有问题请点「忘记登录」手动清理。', saved:'再次进入会打开这个区服原有的浏览器会话，是否需要登录由官方页面决定', missing:'可从这张卡打开官方登录页' };
+  const statusNames = { review:'登录待确认', saved:'已记住此设备', missing:'官方登录' };
   function findTab(tabs, account) {
     const qq = value => String(value || '').replace(/^o?0*(?=\d+$)/i,'');
     return tabs.find(tab => {
@@ -27,7 +27,7 @@
       const key = escape(a.id), zone = escape(a.zoneId);
       const tab = findTab(options.tabs || [], a);
       const power = zone && window.EasyWeeklyPower.label(a.weeklyPower);
-      const status = a.deviceRemembered ? 'saved' : 'missing';
+      const status = a.loginNeedsReview ? 'review' : a.deviceRemembered ? 'saved' : 'missing';
       const title = a.zoneName || (a.zoneId ? a.zoneId + '区' : '未绑定区服');
       return '<div class="account-sidebar-item" draggable="true" data-account-id="' + key + '">' +
         '<div class="account-card-heading"><span class="account-sidebar-win-name" title="' + escape(title) + '">' + escape(title) + '</span>' +
@@ -39,11 +39,12 @@
         '<div class="account-card-details"><span class="account-sidebar-qq">QQ ' + escape(a.qq) + '</span>' +
         '<span class="credential-status" title="' + escape(labels[status] || labels.missing) + '"><span class="credential-dot ' + escape(status) + '" aria-hidden="true"></span>' + escape(statusNames[status] || statusNames.missing) + '</span></div>' +
         (a.lastLoginAt ? '<div class="account-card-alias">最近登录 ' + escape(new Date(a.lastLoginAt).toLocaleString('zh-CN')) + '</div>' : '') +
+        (a.loginNeedsReview ? '<div class="account-card-alias">无法登录时，请点「忘记登录」手动清理。</div>' : '') +
         (power ? '<button class="weekly-power" title="查看或清除战力记录" data-power-id="' + key + '">' +
           escape(power) + '</button>' : '') +
-        '<div class="account-sidebar-actions' + (a.deviceRemembered ? '' : ' without-credential') + '">' +
+        '<div class="account-sidebar-actions' + (status !== 'missing' ? '' : ' without-credential') + '">' +
         '<button class="account-sidebar-action-btn open" data-open-id="' + key + '" data-open-zone="' + zone + '">' + (tab ? '切换' : '进入') + '</button>' +
-        (a.deviceRemembered ? '<button class="account-sidebar-action-btn" data-clear-cred-id="' + key + '" data-clear-zone="' + zone + '">忘记登录</button>' : '') +
+        (status !== 'missing' ? '<button class="account-sidebar-action-btn" data-clear-cred-id="' + key + '" data-clear-zone="' + zone + '">忘记登录</button>' : '') +
         '<button class="account-sidebar-action-btn edit" data-edit-id="' + key + '">编辑</button>' +
         '<button class="account-sidebar-action-btn delete" data-delete-id="' + key + '">删除</button></div></div>';
     }).join('');

@@ -57,13 +57,21 @@ class Accounts {
         const sample = weeklyPower.current(a.weeklyPower);
         if (sample && zone && zone === a.zoneId && split.length === 1) card.weeklyPower = sample;
         const partition = hasNativeSessions ? a.browserPartition : undefined;
-        if (isRememberedPartition(partition) && disk.has(partition) && !pending.has(partition) && !claimed.has(partition)) {
-          card.browserPartition = partition;
-          const route = loginRoute(a.loginRoute?.source, a.loginRoute?.connect);
-          if (route) card.loginRoute = route;
+        // A crash during a direct reopen may leave a guarded partition with
+        // a previously verified ticket. Keep it isolated until the user acts.
+        const profile = partition || (hasNativeSessions && a.heldPartition);
+        if (isRememberedPartition(profile) && disk.has(profile) && !claimed.has(profile)) {
           const ticket = validSessionTicket(a.sessionTicket, a.qq);
-          if (ticket) card.sessionTicket = ticket;
-          claimed.add(partition);
+          const interrupted = partition && pending.has(profile) && ticket;
+          if (!pending.has(profile) || interrupted) {
+            if (interrupted) pending.delete(profile);
+            if (!partition || interrupted) card.heldPartition = profile;
+            else card.browserPartition = profile;
+            const route = loginRoute(a.loginRoute?.source, a.loginRoute?.connect);
+            if (route) card.loginRoute = route;
+            if (ticket) card.sessionTicket = ticket;
+            claimed.add(profile);
+          }
         }
         return card;
       });
@@ -95,7 +103,8 @@ class Accounts {
   }
 
   view(card) {
-    const { browserPartition, ...metadata } = card;
+    const { browserPartition, heldPartition, ...metadata } = card;
+    if (heldPartition) metadata.loginNeedsReview = true;
     delete metadata.loginRoute;
     delete metadata.sessionTicket;
     return { ...metadata, qqPwd: this.passwords[passwordKey(this.passwords, card.qq)] || '', deviceRemembered: !!browserPartition };
@@ -124,6 +133,7 @@ class Accounts {
       autoSaved: old ? old.autoSaved : false };
     if (changedIdentity) {
       delete account.browserPartition;
+      delete account.heldPartition;
       delete account.loginRoute;
       delete account.sessionTicket;
       delete account.weeklyPower;
@@ -139,7 +149,8 @@ class Accounts {
       }
       if (password) passwords[key] = password;
     }
-    const pending = this.pendingPartitions.concat(changedIdentity && old.browserPartition ? [old.browserPartition] : []);
+    const retired = changedIdentity && (old.browserPartition || old.heldPartition);
+    const pending = this.pendingPartitions.concat(retired ? [retired] : []);
     this.commit(items, passwords, this.groups, pending);
     return this.view(account);
   }
@@ -164,7 +175,7 @@ class Accounts {
     const card = this.find(key);
     if (!card) return;
     this.commit(this.items.filter(a => a !== card), this.passwords, this.groups,
-      this.pendingPartitions.concat(card.browserPartition ? [card.browserPartition] : []));
+      this.pendingPartitions.concat([card.browserPartition, card.heldPartition].filter(Boolean)));
   }
 
   reorder(ids) {
@@ -248,15 +259,29 @@ class Accounts {
     }
   }
 
+  // Keep the browser data for manual cleanup, but never offer an unverified
+  // profile to a new tab or put its partition name in a renderer payload.
+  holdLogin(partition, qq, zone) {
+    if (!isRememberedPartition(partition)) return false;
+    const card = this.items.find(c => c.browserPartition === partition) || (qq && zone && this.findZone(qq, zone));
+    if (!card || card.heldPartition || (card.browserPartition && card.browserPartition !== partition)) return false;
+    const held = { ...card, heldPartition: partition };
+    delete held.browserPartition;
+    this.commit(this.items.map(c => c === card ? held : c), this.passwords, this.groups,
+      this.pendingPartitions.filter(p => p !== partition));
+    return true;
+  }
+
   clearLogin(key, zone) {
     const card = this.find(key);
     if (!card || (zone && String(zone) !== card.zoneId)) return false;
-    if (card.browserPartition || card.sessionTicket) {
-      const { browserPartition, ...metadata } = card;
+    if (card.browserPartition || card.heldPartition || card.sessionTicket) {
+      const { browserPartition, heldPartition, ...metadata } = card;
+      const retired = browserPartition || heldPartition;
       delete metadata.loginRoute;
       delete metadata.sessionTicket;
       this.commit(this.items.map(c => c === card ? metadata : c), this.passwords, this.groups,
-        browserPartition ? [...this.pendingPartitions, browserPartition] : this.pendingPartitions);
+        retired ? [...this.pendingPartitions, retired] : this.pendingPartitions);
     }
     return true;
   }
@@ -269,17 +294,21 @@ class Accounts {
       lastLoginAt: Date.now(), zoneId: zone, lastZoneId: zone, zoneName: String(zoneName || old?.zoneName || zone).slice(0, 80) };
     let pending = this.pendingPartitions;
     if (isRememberedPartition(partition) &&
-        !this.items.some(a => a !== old && a.browserPartition === partition)) {
+        !this.items.some(a => a !== old && (a.browserPartition === partition || a.heldPartition === partition))) {
       if (old?.browserPartition && old.browserPartition !== partition) pending = [...pending, old.browserPartition];
-      if (old?.browserPartition !== partition) {
+      if (old?.browserPartition !== partition && old?.heldPartition !== partition) {
         delete card.loginRoute;
         delete card.sessionTicket;
       }
       card.browserPartition = partition;
+      if (old?.heldPartition && old.heldPartition !== partition) pending = [...pending, old.heldPartition];
+      delete card.heldPartition;
+      // Commit confirmation and removal from the cleanup queue together.
+      if (pending.includes(partition)) pending = pending.filter(p => p !== partition);
       const verified = loginRoute(route?.source, route?.connect);
       if (verified) card.loginRoute = verified;
     }
-    if (old && JSON.stringify(old) === JSON.stringify(card)) return false;
+    if (old && pending === this.pendingPartitions && JSON.stringify(old) === JSON.stringify(card)) return false;
     this.commit(old ? this.items.map(a => a === old ? card : a) : [...this.items, card], this.passwords, this.groups, pending);
     return true;
   }
@@ -289,7 +318,7 @@ class Accounts {
     zone = String(zone || '');
     if (!qq || !/^\d{1,8}$/.test(zone) || !isRememberedPartition(partition)) return false;
     const card = this.findZone(qq, zone);
-    if (!card || card.browserPartition !== partition) return false;
+    if (!card || (card.browserPartition !== partition && !(ticket === null && card.heldPartition === partition))) return false;
     const next = { ...card };
     if (ticket === null) {
       if (!next.sessionTicket) return false;

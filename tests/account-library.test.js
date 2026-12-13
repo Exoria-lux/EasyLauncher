@@ -78,3 +78,11 @@ test('remembered role reuse requires the bound session and respects re-login',()
   assert.deepEqual(card().reusableGuests,[]);
   assert.equal(findTab(tabs,card()),undefined);
 });
+
+test('unconfirmed account card offers manual cleanup without claiming a remembered login', () => {
+  const html = groupHtml(groups,[{...cards[0],loginNeedsReview:true}],new Map(),{});
+  assert.match(html,/登录待确认/);
+  assert.match(html,/手动清理/);
+  assert.match(html,/data-clear-cred-id="a"/);
+  assert.doesNotMatch(html,/已记住此设备/);
+});

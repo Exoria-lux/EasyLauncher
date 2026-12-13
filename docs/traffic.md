@@ -1,6 +1,6 @@
 # 仓库统计
 
-仓库 README 底部自动展示累计克隆、浏览与补丁下载趋势图。[traffic-data](https://github.com/WizLiang/EasyLauncher/tree/traffic-data) 分支保存生成的统计图、每日明细和历史数据。
+在 [traffic-data 统计页](https://github.com/WizLiang/EasyLauncher/tree/traffic-data) 查看克隆、浏览和补丁下载次数。累计值仅覆盖已归档的日期，不能据此推算独立用户人数。该分支还保存[趋势图](https://github.com/WizLiang/EasyLauncher/blob/traffic-data/traffic.svg)、每日明细和历史数据。
 
 打开 [Actions 仓库统计](https://github.com/WizLiang/EasyLauncher/actions/workflows/traffic.yml)，点击最近一次成功运行，在 Summary 中查看累计克隆、浏览和补丁下载次数。Artifacts 下的 `traffic-history-*` 包含历史 JSON 和汇总，有流量数据时还包含 CSV 和趋势图。
 

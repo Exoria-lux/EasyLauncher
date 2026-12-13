@@ -94,35 +94,7 @@ async function applySessionTicket(session, ticket, qq, now = Date.now() / 1000, 
   const hasQc = cookies.some(c => c.name === 'openid' && /^\.?(?:game\.)?huoying\.qq\.com$/i.test(c.domain)) &&
     cookies.some(c => c.name === 'access_token' && /^\.?(?:game\.)?huoying\.qq\.com$/i.test(c.domain));
   if (!skeyValue && !hasQc) return false;
-  const padded = qq.padStart(10, '0');
-  if (skeyValue) {
-    const defaults = [
-      ['.huoying.qq.com', 'skey', skeyValue],
-      ['.huoying.qq.com', 'uin', 'o0' + padded],
-      ['.ptlogin2.qq.com', 'pt2gguin', 'o' + padded],
-      ['.qq.com', 'uin', 'o0' + padded],
-      ['.qq.com', 'p_uin', 'o' + padded],
-      ['.qq.com', 'pt2gguin', 'o' + padded],
-      ['.qq.com', 'skey', skeyValue]
-    ];
-    for (const [domain, name, value] of defaults) {
-      if (!cookies.some(c => c.name === name && c.domain.replace(/^\./, '').toLowerCase() === domain.slice(1))) {
-        cookies.push({ domain, name, value, path: '/', secure: false, httpOnly: false, hostOnly: false });
-      }
-    }
-  } else if (hasQc && !cookies.some(c => IDENTITY.has(c.name) && /^\.?(?:game\.huoying\.|huoying\.)?qq\.com$/i.test(c.domain))) {
-    cookies.push({ domain: '.qq.com', name: 'pt2gguin', value: 'o' + padded, path: '/', secure: false, httpOnly: false, hostOnly: false });
-  }
-  // If hall p_skey survived without p_uin/uin, restore only matching identity on the same hall domain.
-  const hallPuin = cookies.find(c => c.name === 'p_uin' && /^\.?minigame\.qq\.com$/i.test(c.domain));
-  if (cookies.some(c => c.name === 'p_skey' && /^\.?minigame\.qq\.com$/i.test(c.domain))) {
-    const hallIdentity = hallPuin?.value || ('o' + padded);
-    for (const [name, value] of [['p_uin', hallIdentity], ['uin', hallIdentity]]) {
-      if (!cookies.some(c => c.name === name && /^\.?minigame\.qq\.com$/i.test(c.domain))) {
-        cookies.push({ domain: '.minigame.qq.com', name, value, path: '/', secure: true, httpOnly: false, hostOnly: false });
-      }
-    }
-  }
+  // Never synthesize additional domains or downgrade host-only, Secure or HttpOnly cookies.
   let applied = false;
   for (const cookie of cookies) {
     if (!shouldContinue()) return false;

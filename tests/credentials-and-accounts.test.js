@@ -1004,10 +1004,10 @@ test('remembered role restores Chromium-discarded session cookies across restart
   assert.equal(await restarted.sessions.restoreTicket(owner, 'tab-2-1'), true);
   assert.equal(await restarted.sessions.restoreTicket(owner, 'tab-2-1'), false);
 
-  assert.ok(jar.items.some(c => c.domain === '.huoying.qq.com' && c.name === 'skey' && c.value === '@TEST_SKEY_1'));
+  assert.ok(jar.items.some(c => c.domain === '.qq.com' && c.name === 'skey' && c.value === '@TEST_SKEY_1'));
   assert.ok(jar.items.some(c => c.domain === '.huoying.qq.com' && c.name === 'p_skey' && c.value === 'TEST_HUOYING_PSKEY'));
   assert.ok(jar.items.some(c => c.domain === '.minigame.qq.com' && c.name === 'p_skey' && c.value === 'TEST_HALL_PSKEY'));
-  assert.ok(jar.items.some(c => c.domain === '.minigame.qq.com' && c.name === 'uin' && normalizeUin(c.value) === qq));
+  assert.ok(jar.items.some(c => c.domain === '.minigame.qq.com' && c.name === 'p_uin' && normalizeUin(c.value) === qq));
   assert.equal(jar.items.some(c => c.domain === '.qq.com' && c.name === 'p_skey'), false);
   assert.equal(jar.items.some(c => normalizeUin(c.value) === '999999999'), false);
   restarted.sessions.cancel(owner, 'tab-2-1');
@@ -1122,4 +1122,15 @@ test('clearStaleTicket drops rejected huoying tokens on fallback while keeping h
   assert.equal(restarted.accounts.find(card.id).browserPartition, first.plan.partition);
   assert.ok(restarted.accounts.find(card.id).sessionTicket);
   assert.equal(restarted.accounts.find('b').browserPartition, undefined);
+});
+
+test('host-only login cookies never gain parent domains or lose security attributes', async () => {
+  const {applySessionTicket}=require('../app/src/main/credentials');
+  const sent=[];
+  const cookie={name:'skey',value:'synthetic',domain:'game.huoying.qq.com',path:'/demo',secure:true,httpOnly:true,hostOnly:true,sameSite:'strict'};
+  await applySessionTicket({cookies:{set:async item=>sent.push(item)}},{cookies:[cookie],skey:cookie.value},qq);
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].domain,undefined);
+  assert.equal(sent[0].url,'https://game.huoying.qq.com/demo');
+  for(const key of ['path','secure','httpOnly','sameSite'])assert.equal(sent[0][key],cookie[key]);
 });

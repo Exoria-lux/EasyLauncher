@@ -31,55 +31,26 @@ function loginRoute(source, connect) {
   return connect === '0' || connect === '1' ? { source, connect } : { source };
 }
 
-function domainOf(cookie) {
-  return cookie.domain.replace(/^\./, '').toLowerCase();
+function ticketCookie(cookie, qq) {
+  if (!cookie || !TICKET_NAMES.has(cookie.name) || typeof cookie.value !== 'string' || !cookie.value || cookie.value.length > 8192) return false;
+  if (typeof cookie.domain !== 'string' || /[\r\n]/.test(cookie.domain) || !/^\.?(?:[a-z0-9-]+\.)*qq\.com$/i.test(cookie.domain)) return false;
+  return !IDENTITY.has(cookie.name) || normalizeUin(cookie.value) === qq;
 }
 
-function gameDomain(domain) {
-  return domain === 'game.huoying.qq.com' || domain === 'huoying.qq.com';
-}
-
-// Group before filtering identities: removing just the other account's ID
-// would leave its authentication cookies in the confirmed role's profile.
+// Chromium discards session cookies (skey, p_skey, uin, p_uin) on process exit.
+// Capture only verified auth cookies for this QQ, preserving their original domains.
 function captureSessionTicket(qq, cookies, now = Date.now() / 1000) {
   qq = normalizeUin(qq);
   if (!qq || !Array.isArray(cookies)) return null;
-  const conflicts = new Set(), verified = new Set(), pUin = new Set();
-  const openIds = new Set(), tokens = new Set();
-  const candidates = cookies.filter(c => {
-    if (!c || !TICKET_NAMES.has(c.name) || typeof c.domain !== 'string' ||
-        !/^\.?(?:(?:game\.)?huoying\.|minigame\.|ptlogin2\.)?qq\.com$/i.test(c.domain)) return false;
-    const domain = domainOf(c);
-    if (IDENTITY.has(c.name)) {
-      const owner = normalizeUin(c.value);
-      if (owner && owner !== qq) conflicts.add(domain);
-      if (owner !== qq) return false;
-    }
-    if (typeof c.value !== 'string' || !c.value || c.value.length > 8192) return false;
-    if (c.expirationDate !== undefined && (!Number.isFinite(c.expirationDate) || c.expirationDate <= now)) return false;
-    if (IDENTITY.has(c.name)) verified.add(domain);
-    if (c.name === 'p_uin') pUin.add(domain);
-    if (c.name === 'openid') openIds.add(domain);
-    if (c.name === 'access_token') tokens.add(domain);
-    return true;
-  });
-  const kept = candidates.filter(c => {
-    const domain = domainOf(c);
-    if (conflicts.has(domain)) return false;
-    if (c.name === 'openid' || c.name === 'access_token') {
-      return gameDomain(domain) && openIds.has(domain) && tokens.has(domain);
-    }
-    // Older versions may have removed a foreign p_uin but retained its p_skey.
-    if (c.name === 'p_skey') return pUin.has(domain);
-    if (c.name === 'skey') return gameDomain(domain) || (domain === 'qq.com' && verified.has(domain));
-    return gameDomain(domain) || verified.has(domain);
-  });
-  if (kept.length > 64) return null;
-  const skey = kept.find(c => c.name === 'skey' && domainOf(c) === 'game.huoying.qq.com') ||
-    kept.find(c => c.name === 'skey');
-  if (!skey && !kept.some(c => c.name === 'openid')) return null;
+  const kept = cookies.filter(c => ticketCookie(c, qq) && (!Number.isFinite(c.expirationDate) || c.expirationDate > now));
+  const skey = kept.find(c => c.name === 'skey' && /^\.?game\.huoying\.qq\.com$/i.test(c.domain)) ||
+    kept.find(c => c.name === 'skey' && /^\.?(?:huoying\.)?qq\.com$/i.test(c.domain));
+  const hasQc = kept.some(c => c.name === 'openid' && /^\.?(?:game\.)?huoying\.qq\.com$/i.test(c.domain)) &&
+    kept.some(c => c.name === 'access_token' && /^\.?(?:game\.)?huoying\.qq\.com$/i.test(c.domain));
+  if (!skey && !hasQc) return null;
   const serialized = kept
     .filter(c => !skey || c.name !== 'skey' || c.value === skey.value)
+    .slice(0, 64)
     .map(c => {
       const item = {
         domain: c.domain,
@@ -103,32 +74,31 @@ function captureSessionTicket(qq, cookies, now = Date.now() / 1000) {
   return ticket;
 }
 
-function validSessionTicket(ticket, qq, now = Date.now() / 1000) {
+function validSessionTicket(ticket, qq) {
   qq = normalizeUin(qq);
   if (!qq || !ticket || typeof ticket !== 'object' || Array.isArray(ticket)) return undefined;
   if (!Array.isArray(ticket.cookies) || !ticket.cookies.length || ticket.cookies.length > 64) return undefined;
   if (ticket.skey !== undefined && (typeof ticket.skey !== 'string' || !ticket.skey || ticket.skey.length > 8192)) return undefined;
   if (ticket.expiresAt !== undefined && (!Number.isFinite(ticket.expiresAt) || ticket.expiresAt <= 0)) return undefined;
-  // Legacy expiresAt applies to skey alone. Rebuild the allowlisted ticket
-  // on disk load as well as immediately before use, not just at capture.
-  const cookies = ticket.cookies.filter(c => c?.name !== 'skey' ||
-    ((!ticket.skey || c.value === ticket.skey) &&
-     (c.expirationDate !== undefined || ticket.expiresAt === undefined || ticket.expiresAt > now)));
-  const safe = captureSessionTicket(qq, cookies, now);
-  if (safe?.skey && safe.expiresAt === undefined && ticket.expiresAt !== undefined) {
-    safe.expiresAt = ticket.expiresAt;
-  }
-  return safe || undefined;
+  return captureSessionTicket(qq, ticket.cookies, 0) ? ticket : undefined;
 }
 
 async function applySessionTicket(session, ticket, qq, now = Date.now() / 1000, shouldContinue = () => true) {
-  if (!session?.cookies?.set || !shouldContinue()) return false;
-  const safe = validSessionTicket(ticket, qq, now);
-  if (!safe) return false;
+  qq = normalizeUin(qq);
+  if (!session?.cookies?.set || !validSessionTicket(ticket, qq) || !shouldContinue()) return false;
+  if (Number.isFinite(ticket.expiresAt) && ticket.expiresAt > 0 && ticket.expiresAt <= now) return false;
+  const cookies = ticket.cookies
+    .filter(c => ticketCookie(c, qq) && (!Number.isFinite(c.expirationDate) || c.expirationDate > now))
+    .map(c => ({ ...c }));
+  const skeyValue = typeof ticket.skey === 'string' && ticket.skey ? ticket.skey : '';
+  const hasQc = cookies.some(c => c.name === 'openid' && /^\.?(?:game\.)?huoying\.qq\.com$/i.test(c.domain)) &&
+    cookies.some(c => c.name === 'access_token' && /^\.?(?:game\.)?huoying\.qq\.com$/i.test(c.domain));
+  if (!skeyValue && !hasQc) return false;
   // Never synthesize additional domains or downgrade host-only, Secure or HttpOnly cookies.
-  const applied = [];
-  for (const cookie of safe.cookies) {
+  let applied = false;
+  for (const cookie of cookies) {
     if (!shouldContinue()) return false;
+    if (skeyValue && cookie.name === 'skey' && cookie.value !== skeyValue) continue;
     const cookiePath = typeof cookie.path === 'string' && cookie.path.startsWith('/') ? cookie.path : '/';
     const host = cookie.domain.replace(/^\./, '');
     const url = new URL('https://' + host);
@@ -150,10 +120,12 @@ async function applySessionTicket(session, ticket, qq, now = Date.now() / 1000, 
     }
     try {
       await session.cookies.set(details);
-      applied.push(cookie);
+      if ((cookie.name === 'skey' || cookie.name === 'access_token') && /^(?:game\.)?huoying\.qq\.com$/i.test(host)) {
+        applied = true;
+      }
     } catch (_) { /* Other domains may still accept their cookies. */ }
   }
-  return shouldContinue() && !!captureSessionTicket(qq, applied, now);
+  return applied;
 }
 
 module.exports = {

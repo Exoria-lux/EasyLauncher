@@ -43,9 +43,24 @@ async function runBatch(io) {
     async function scroll(before, direction) {
       checkPage(before, buttons);
       const strip = before.strip();
-      for (const control of ['wheel', 'arrow']) {
-        if (control === 'arrow' && !before.thumb) break;
-        act(before, control + (direction > 0 ? '-down' : '-up'));
+      const suffix = direction > 0 ? '-down' : '-up';
+      for (const control of ['wheel', 'arrow', 'retry-wheel', 'retry-arrow']) {
+        const arrow = control.endsWith('arrow');
+        if (arrow && !before.thumb) break;
+        let delayed = false;
+        if (control.startsWith('retry-')) {
+          // Flash can still be hit-testing the previous pointer location. Give it
+          // a frame over the control, then recheck for delayed movement.
+          act(before, (arrow ? 'hover-arrow' : 'hover-list') + suffix);
+          await sleep(180);
+          const hovered = await read();
+          checkPage(hovered, buttons);
+          const hoveredStrip = hovered.strip();
+          delayed = vision.scrollDistance(strip, hoveredStrip, direction) !== 0 ||
+            vision.distance(strip, hoveredStrip) >= 4;
+          if (!delayed && arrow && !hovered.thumb) break;
+        }
+        if (!delayed) act(before, (arrow ? 'arrow' : 'wheel') + suffix);
         await sleep(320);
         let next = await read();
         // Wait for scrolling to settle before identifying a new card.
@@ -69,14 +84,15 @@ async function runBatch(io) {
         }
         before = next;
         const thumb = before.thumb;
-        if (control === 'arrow' && thumb &&
+        if (arrow && !delayed && thumb &&
             (direction < 0 ? thumb.start <= 280 : thumb.start + thumb.length >= 730)) {
           return { page: before, moved: 0 };
         }
         // Filtered rosters can fit on one page with no draggable thumb.
         if (!thumb && before.emptyTail) return { page: before, moved: 0 };
       }
-      throw Error('无法确认列表边界，本轮已停止。');
+      throw Error(direction < 0 ? '无法确认列表边界，请手动将右侧忍者列表滚到最上方后重试。' :
+        '无法确认列表边界，已停止。请手动检查下方剩余的忍者。');
     }
 
     // Always visit the roster in display order, even when the user opened the panel halfway down.
@@ -213,6 +229,12 @@ function sendRosterInput(guest, page, width, height, kind, card) {
   }
   const away = position(777, 450);
   const down = kind.endsWith('-down');
+  const arrowPoint = () => position(1349, down ? 773 : 234);
+  if (kind.startsWith('hover-')) {
+    const target = kind.startsWith('hover-arrow-') ? arrowPoint() : position(1111, 489);
+    guest.sendInputEvent({type:'mouseMove', ...target});
+    return;
+  }
   if (kind.startsWith('wheel-')) {
     // Electron 11 reverses the native delta when delivering the DOM wheel event.
     guest.sendInputEvent({ type:'mouseWheel', ...position(1111, 489), deltaX:0, deltaY: down ? -80 : 80, canScroll:true });
@@ -221,7 +243,7 @@ function sendRosterInput(guest, page, width, height, kind, card) {
     if (kind === 'quick-awaken') point = position(650, 565);
     else if (kind === 'awakening-tab') point = position(513, 687);
     else if (kind === 'select') point = position(908 + 165 * card.col, card.top + 38);
-    else if (kind === 'arrow-up' || kind === 'arrow-down') point = position(1349, down ? 773 : 234);
+    else if (kind === 'arrow-up' || kind === 'arrow-down') point = arrowPoint();
     else throw Error('无效的觉醒操作');
     for (const type of ['mouseDown','mouseUp']) guest.sendInputEvent({type,...point,button:'left',clickCount:1});
   }

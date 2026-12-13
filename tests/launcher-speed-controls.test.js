@@ -15,10 +15,14 @@ function launcherFixture() {
   const wine = location.hash === '#wine';
   const settings = { followSystem: true, speedMode: 'global', speedToggleRate: 3.5,
     renderWidth: 'auto', gameRenderDensity: 'auto', shortcuts: {} };
+  let finishReport;
   let rejectModeChange = true;
   window.easyIPC = {
     on() {},
     async invoke(channel, key, value) {
+      if (channel === 'share-diagnostics' && arguments.length === 1) {
+        return new Promise(resolve => { finishReport = resolve; });
+      }
       if (channel === 'launcher-state') return {
         version: '1.4.2', runningInWine: wine, themes: {light: '浅色', dark: '暗色'},
         appearance: {mode: 'light', followSystem: true}, usageNotice: [], settings: {...settings}
@@ -102,6 +106,13 @@ function launcherFixture() {
       await choose(byId('gameRenderDensity'), 'custom');
       result.saved = [settings.speedToggleRate, settings.renderWidth];
       result.custom = !byId('customRenderDensityForm').hidden && document.activeElement === byId('customRenderDensity');
+      const share = byId('shareDiagnostics');
+      const save = byId('diagnostics');
+      const pendingReport = share.onclick();
+      result.busy = share.disabled && save.disabled;
+      finishReport({message:'已复制'});
+      await pendingReport;
+      result.report = !share.disabled && !save.disabled && byId('diagnosticStatus').textContent === '已复制';
       output.textContent = JSON.stringify(result);
     } catch (error) { output.textContent = JSON.stringify({error: String(error.stack)}); }
   });
@@ -129,6 +140,8 @@ test('launcher setting choices use in-page menus on Wine and save through the or
     assert.ok(match, 'Launcher fixture did not finish');
     const result = JSON.parse(match[1]);
     assert.ok(!result.error, result.error);
+    assert.equal(result.busy, true);
+    assert.equal(result.report, true);
     assert.equal(result.version, 'v1.4.2');
     assert.equal(result.collapsed, true);
     assert.equal(result.enhanced, wine ? result.total : 0);

@@ -46,7 +46,7 @@ function nextReminder(now,time,days=weekdays){
 }
 class Activities{
  constructor(file,legacy){
-  this.file=file;this.legacy=legacy;this.roles=null;this.bindings=new Map();this.results=new Map();
+  this.file=file;this.legacy=legacy;this.roles=null;this.bindings=new Map();this.results=new Map();this.gvgHistory=new Map();
  }
  read(key){
   if(!this.roles){
@@ -88,7 +88,8 @@ class Activities{
   const mode=value.autoWar?(value.autoCross?'both':'war'):value.autoCross?'cross':undefined;
   if(mode!==binding.gvg?.mode){
    binding.gvg?.stop();
-   binding.gvg=mode?new Gvg(controller,mode):null;
+   if(mode&&!this.gvgHistory.has(binding.key))this.gvgHistory.set(binding.key,new Map());
+   binding.gvg=mode?new Gvg(controller,mode,undefined,this.gvgHistory.get(binding.key),binding.notify):null;
   }
   if(!previous||previous.battlefield!==value.battlefield||previous.arena!==value.arena){
    const current=activityWindow(Date.now());

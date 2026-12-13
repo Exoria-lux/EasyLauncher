@@ -34,7 +34,7 @@ window.mountTimedActivities=function(root,invoke,id){
   Object.entries(events).map(([k,name])=>(k==='war'?'<h3>忍战自动进场 · 实验性</h3>'+
    '<label><span>忍界大战</span><input type="checkbox" name="autoWar"></label>'+
    '<label><span>跨服忍战</span><input type="checkbox" name="autoCross"></label>'+
-   '<small>每天 19:00–23:00 检查资格，跨服优先。可能打开组织页面，未进场会重试。需自行报名和战斗。</small>'+
+   '<small>每天 19:00–23:00 检查资格，跨服优先。可能打开组织页面。未确认进场最多重试 3 次，识别人满立即停止本轮。需自行报名和战斗。鼓舞功能待开发，请手动鼓舞。</small>'+
    '<small data-gvg role="status"></small><h3>活动提醒 · 北京时间，时间留空关闭</h3>':'')+
    '<label><span>'+name+(k==='fox'?' · 未经测试':'')+'</span>'+(fairy(k)?'<small></small><input type="checkbox" name="'+k+'">':'<input type="text" maxlength="5" placeholder="HH:MM" name="'+k+'">')+'</label>'+extra(k)).join('')+
   '<button type="submit">保存设置</button></fieldset><p role="status">正在读取角色设置…</p></form>';

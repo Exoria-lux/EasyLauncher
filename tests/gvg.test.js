@@ -6,25 +6,28 @@ const {Gvg,windowAt}=require('../app/src/main/gvg');
 const {Activities,validate}=require('../app/src/main/timed-activities');
 const start=Date.parse('2026-12-13T11:00:00Z');
 
-function fixture(mode='both') {
-  const events=[];
+function fixture(mode='both',history) {
+  const events=[],logs=[],toasts=[];
   let now=start,delay=0;
   const clock={now:()=>now,setTimeout(fn,ms){delay=ms;},clearTimeout(){}};
   const c={hasAuthenticatedPlayer:()=>true,readyContexts:new Set([7]),api:{}};
-  const g=new Gvg(c,mode,clock);
+  c.log=m=>logs.push(m);
+  const g=new Gvg(c,mode,clock,history,m=>toasts.push(m.message));
   async function step(...replies) {
     now+=delay;
+    const expected=events.length+replies.length;
     const movie={easyGvg(action,id,kind){
-      events.push({action,id,kind});
+      events.push({action,id,kind,now});
       const result=replies.shift();
       return typeof result==='function'?result():result;
     }};
     c.api.sendCommand=async(_,params)=>({result:{value:await vm.runInNewContext(params.expression,
       {document:{querySelectorAll:()=>[movie]}})}});
     await g.tick();
+    assert.equal(events.length,expected);
     assert.equal(replies.length,0);
   }
-  return {events,c,g,step};
+  return {events,c,g,step,logs,toasts};
 }
 test('Beijing 19–23 only, role preferences opt in independently of existing reminders',()=>{
   assert.equal(windowAt(start-1).active,false);
@@ -49,10 +52,7 @@ test('prefer eligible cross, retry unconfirmed entry and only deduplicate confir
   await step('ready:1:11','sent');
   assert.equal(events[2].kind,'cross');
   assert.equal(events[2].id,events[0].id);
-  await step('pending');
-  await step('ready:1:11');
-  await step('pending');
-  await step('ready:1:11');
+  for(let i=0;i<10;i++)await step('pending');
   await step('pending');
   await step('ready:1:11','sent');
   await step('inside:cross');
@@ -61,6 +61,67 @@ test('prefer eligible cross, retry unconfirmed entry and only deduplicate confir
   await step('pending');
   await step('ready:2:10','sent');
   assert.deepEqual(events.filter(e=>e.action==='enter').map(e=>e.kind),['cross','cross','war']);
+});
+test('capacity wording matches battle tips but not inventory or generic failures',()=>{
+  const source=require('fs').readFileSync(require.resolve('../scripts/gvg/EasyGvg.as'),'utf8');
+  const pattern=source.match(/return \/(.+)\/\.test\(text\)/)[1];
+  assert.ok(Buffer.from(require('../app/src/main/gvg-bridge.json'),'base64').includes(pattern));
+  const full=new RegExp(pattern);
+  for(const tip of ['战场已满','战场人数已达上限','当前战场参战人数已满！','人数已满，请鼓舞','参战人数已经达到上限','本组织出战人数已经满了','满员']){
+    assert.ok(full.test(tip),tip);
+  }
+  for(const tip of ['网络错误','战场没有开放','战场奖励已满','队伍人数已满','背包已满','战场人数未满']){
+    assert.ok(!full.test(tip),tip);
+  }
+});
+test('full tip stops the round, logs and notifies once, even after rebinding',async()=>{
+  for(const kind of ['war','cross']){
+    const history=new Map();
+    const {step,events,logs,toasts}=fixture(kind,history);
+    await step('pending');
+    await step('ready:1:11',kind==='war'?'full':'sent');
+    if(kind==='cross'){
+      await step('full');
+      assert.equal(events[3].id,events[2].id);
+    }
+    await step('pending');
+    await step('ready:1:11');
+    assert.equal(logs.length,1);
+    assert.deepEqual(toasts,logs);
+    assert.match(logs[0],/人满.*请手动鼓舞.*目前鼓舞未开发/);
+    const rebound=fixture(kind,history);
+    await rebound.step('pending');
+    await rebound.step('ready:1:11');
+    await rebound.step('pending');
+    await rebound.step('ready:2:11','sent');
+    assert.equal(rebound.events.filter(e=>e.action==='enter').length,1);
+  }
+});
+test('first entry plus three retries, no false full report, no more entries this round',async()=>{
+  const {step,events,logs,toasts}=fixture();
+  for(let n=0;n<4;n++){
+    await step('pending');
+    await step('ready:2:11','sent');
+    assert.equal(logs.length,0);
+    for(let i=0;i<10;i++)await step('pending');
+  }
+  await step('pending');
+  await step('ready:2:11');
+  const calls=events.filter(e=>e.action==='enter');
+  assert.equal(calls.length,4);
+  for(let i=1;i<calls.length;i++)assert.ok(calls[i].now-calls[i-1].now>=20000);
+  assert.deepEqual(logs,toasts);
+  assert.equal(logs.length,1);
+  assert.match(logs[0],/重试 3 次.*未确认进场/);
+  assert.doesNotMatch(logs[0],/人满/);
+});
+test('ignore late capacity hints after role release',async()=>{
+  const {step,g,logs,toasts}=fixture();
+  await step('pending');
+  await step('ready:1:10','sent');
+  await step(()=>{g.stop();return 'full';});
+  assert.deepEqual(logs,[]);
+  assert.deepEqual(toasts,[]);
 });
 test('no entry for wrong mode, ambiguous contexts, stale polls, or unknown states',async()=>{
   for(const mode of ['war','cross']){

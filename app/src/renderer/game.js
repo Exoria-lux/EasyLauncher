@@ -102,7 +102,8 @@
       const toast=document.createElement('button');
       toast.className='activity-toast';
       toast.dataset.guest=String(id);
-      toast.textContent=(tab.name||'标签 '+id)+' · '+label+' 到提醒时间了　×';
+      const text=typeof label==='string'?label+' 到提醒时间了':label.message;
+      toast.textContent=(tab.name||'标签 '+id)+' · '+text+'　×';
       toast.onclick=()=>toast.remove();
       reminders.appendChild(toast);
       setTimeout(()=>toast.remove(),15000);

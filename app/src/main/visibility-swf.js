@@ -22,7 +22,8 @@ const doubleArenaBridge = fs.readFileSync(path.join(__dirname, '../flash/double-
 const shopBridge = fs.readFileSync(path.join(__dirname, '../flash/shop.abc'));
 const survivalBridge = fs.readFileSync(path.join(__dirname, '../flash/survival.abc'));
 const quizBridge = fs.readFileSync(path.join(__dirname, '../flash/ninja-quiz.abc'));
-const teamBridge = fs.readFileSync(path.join(__dirname, '../flash/team-dungeon.abc'));
+const teamBridge = require('./team-rounds-bridge').fixedRoundBridge(
+  fs.readFileSync(path.join(__dirname, '../flash/team-dungeon.abc')));
 const fairyBridge = fs.readFileSync(path.join(__dirname, '../flash/fairy-activity.abc'));
 const festivalBridge = fs.readFileSync(path.join(__dirname, '../flash/festival-gifts.abc'));
 function isEntryResource(value) {

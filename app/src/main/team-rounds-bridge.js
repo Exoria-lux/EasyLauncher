@@ -29,15 +29,36 @@ function fixedRoundBridge(original){
   0x24,0,              // pushbyte 0
   0x17,72,0,0          // ifgt, over the 72-byte ordinary/friendship check
  ]);
- incrementU30(11204,guard.length); // run.code_length
- // The two forward jumps crossing this insertion are the non-enter and
- // abundance branches. The branch to the quota check now lands on guard.
- for(const at of [12924,13070]){
-  abc.writeIntLE(abc.readIntLE(at+1,3)+guard.length,at+1,3);
+ // The original listener already filters for an owned team battle and
+ // checks END for losses. Snapshot that event's outcome on the per-run
+ // config, clearing it on enter and on every PREWAR_START/START.
+ const reset=Buffer.from([0x60,10,0x27,0x61,0xbe,1]); // config.isWin=false
+ const outcome=Buffer.from([0x60,10,0x60,8,0x66,0xbe,1,0x61,0xbe,1]);
+ const fields=Buffer.from([
+  0x2c,0xcd,2,0x60,10,0x66,0xbe,1,0x76, // isWin: Boolean(config.isWin)
+  0x2c,15,0x60,13,                      // battleOwned
+  0x2c,0x86,2,0x65,1,0x6c,5,0x66,0x93,1, // self.isBattling
+  0x2c,0x87,2,0x65,1,0x6c,5,0x66,0x94,1, // self.isInDungeon
+  0x2c,0xbf,2,0x65,1,0x6c,4,0x66,0xba,1  // app.isFightLock
+ ]);
+ function extendJump(at,n){
+  abc.writeIntLE(abc.readIntLE(at+1,3)+n,at+1,3);
  }
- incrementU30(13399,guard.length); // exception.to
- incrementU30(13401,guard.length); // exception.target
+ incrementU30(11023,reset.length+outcome.length); // battle listener
+ extendJump(11082,reset.length);
+ extendJump(11151,outcome.length);
+ abc[11200]+=10; // max stack: five extra key/value pairs
+ abc[12331]+=5;  // team state object size
+ extendJump(11885,fields.length); // not state
+ const added=fields.length+guard.length+reset.length;
+ incrementU30(11204,added);
+ extendJump(12924,guard.length+reset.length); // not enter
+ extendJump(13070,guard.length); // abundance jumps to entered=true
+ incrementU30(13399,added); // exception.to
+ incrementU30(13401,added); // exception.target
  return Buffer.concat([abc.subarray(0,5770),name,abc.subarray(5770,6551),property,
-  abc.subarray(6551,13106),guard,abc.subarray(13106)]);
+  abc.subarray(6551,11086),reset,abc.subarray(11086,11156),outcome,
+  abc.subarray(11156,12330),fields,abc.subarray(12330,13106),guard,
+  abc.subarray(13106,13183),reset,abc.subarray(13183)]);
 }
 module.exports={fixedRoundBridge};

@@ -126,3 +126,26 @@ test('pending scheduler never overlaps or resurrects after release',async t=>{
  active=false;finish();await again;
  assert.equal(jobs.length,0);
 });
+
+test('capture ignores idle fairy timers but respects live events, quiz and stopping tasks',()=>{
+ const a=new Activities('',()=>false);
+ const fairy={active:true,allowed:()=>true,completed:new Set()};
+ const quiz={active:false},task={};
+ const c={fairyActivity:fairy,meowQuiz:{state:()=>quiz},dailyQueue:{services:{task}}};
+ const monday=Date.parse('2026-12-14T18:30:00+08:00');
+ const tuesday=Date.parse('2026-12-15T19:31:00+08:00');
+ assert.equal(a.busy(c,monday),false);
+ assert.equal(a.busy(c,tuesday),true);
+ fairy.allowed=kind=>kind==='arena';
+ assert.equal(a.busy(c,tuesday),false);
+ fairy.allowed=()=>true;
+ fairy.completed.add(activityWindow(tuesday).key);
+ assert.equal(a.busy(c,tuesday),false);
+ for(const key of ['starting','active','stopping']){
+  quiz[key]=true;
+  assert.equal(a.busy(c,monday),true);
+  quiz[key]=false;
+ }
+ task.stopCount=1;
+ assert.equal(a.busy(c,monday),true);
+});

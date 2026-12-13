@@ -479,8 +479,7 @@ function start({ app, paths, settings, resource }) {
         activeGuest()===id && visibleGuests.get(win)===id && visibilityControllers.get(guest)===controller &&
         activities.bindings.get(controller)===binding && binding.token===token && controller.hasAuthenticatedPlayer() &&
         !controller.dailyQueue.active && !controller.dailyQueue.stopping && !controller.trusteeship?.active &&
-        (!scheduled||(!controller.fairyActivity.active&&!controller.meowQuiz.active&&
-          !Object.values(controller.dailyQueue.services).some(task=>task.active||task.stopCount))) &&
+        (!scheduled||!activities.busy(controller,Date.now())) &&
         require('./ninja-awakening').officialGuest(guest);
       if(scheduled){
         if(!valid()||service.state(guest).mode!=='idle')return;

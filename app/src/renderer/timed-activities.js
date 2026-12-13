@@ -31,7 +31,11 @@ window.mountTimedActivities=function(root,invoke,id){
    '<small data-next="'+k+'"></small>'+hint+roundControls(k)+guide;
  }
  root.innerHTML='<form><fieldset disabled><h3>自动报名及进入 · 北京时间</h3>'+
-  Object.entries(events).map(([k,name])=>(k==='war'?'<h3>活动提醒 · 北京时间，时间留空关闭</h3>':'')+
+  Object.entries(events).map(([k,name])=>(k==='war'?'<h3>忍战自动进场 · 实验性</h3>'+
+   '<label><span>忍界大战</span><input type="checkbox" name="autoWar"></label>'+
+   '<label><span>跨服忍战</span><input type="checkbox" name="autoCross"></label>'+
+   '<small>每天 19:00–23:00 检查资格，跨服优先。可能打开组织页面，未进场会重试。需自行报名和战斗。</small>'+
+   '<small data-gvg role="status"></small><h3>活动提醒 · 北京时间，时间留空关闭</h3>':'')+
    '<label><span>'+name+(k==='fox'?' · 未经测试':'')+'</span>'+(fairy(k)?'<small></small><input type="checkbox" name="'+k+'">':'<input type="text" maxlength="5" placeholder="HH:MM" name="'+k+'">')+'</label>'+extra(k)).join('')+
   '<button type="submit">保存设置</button></fieldset><p role="status">正在读取角色设置…</p></form>';
  const form=root.querySelector('form'),fields=form.querySelector('fieldset'),status=form.querySelector('p[role=status]');
@@ -75,6 +79,7 @@ window.mountTimedActivities=function(root,invoke,id){
   for(const k of Object.keys(events))value[k]=fairy(k)?form.elements[k].checked:form.elements[k].value.trim();
   if(save){
    for(const k of ['beast','fox'])value[k+'Days']=days.filter(d=>form.elements[k+d].checked);
+   for(const k of ['autoWar','autoCross'])value[k]=form.elements[k].checked;
    value.beastDate=data.value.beastDate;
    value.beastCount=Number(form.elements.beastCount.value);
    value.foxDone=form.elements.foxDone.checked;
@@ -97,7 +102,9 @@ window.mountTimedActivities=function(root,invoke,id){
     const when=at?new Date(at+28800000).toISOString().slice(5,16).replace('T',' '):'关闭';
     form.querySelector('[data-next="'+k+'"]').textContent='已保存的下次提醒 · '+when;
    }
+   form.querySelector('[data-gvg]').textContent=next.gvg||'';
    if(!data||(save&&!reward)){
+    for(const k of ['autoWar','autoCross'])form.elements[k].checked=!!next.value[k];
     for(const k of ['beast','fox'])for(const d of days)form.elements[k+d].checked=(next.value[k+'Days']||days).includes(d);
     for(const k of Object.keys(events))form.elements[k][fairy(k)?'checked':'value']=next.value[k];
     status.textContent=save?'设置已保存':'';

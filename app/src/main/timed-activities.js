@@ -3,6 +3,7 @@ const fs=require('fs');
 const {randomBytes}=require('crypto');
 const {atomicWrite}=require('./settings');
 const {activityWindow}=require('./fairy-activity');
+const {Gvg}=require('./gvg');
 const labels={war:'忍界大战',cross:'跨服忍战',beast:'组织通灵兽',fox:'九尾入侵'};
 const weekdays=[1,2,3,4,5,6,0];
 const beijingDate=now=>new Date(now+28800000).toISOString().slice(0,10);
@@ -11,6 +12,10 @@ function validate(value){
  for(const key of ['battlefield','arena']){
   if(typeof value?.[key]!=='boolean')throw Error('仙界开关无效');
   result[key]=value[key];
+ }
+ for(const key of ['autoWar','autoCross']){
+  if(value[key]!==undefined && typeof value[key]!=='boolean')throw Error('忍战开关无效');
+  result[key]=value[key]===true;
  }
  for(const key of Object.keys(labels)){
   const t=value[key];
@@ -63,6 +68,7 @@ class Activities{
  }
  release(controller){
   const binding=this.bindings.get(controller);
+  binding?.gvg?.stop();
   clearTimeout(binding?.timer);
   binding?.notify?.(null);
   this.bindings.delete(controller);
@@ -79,6 +85,11 @@ class Activities{
   binding.token=randomBytes(16).toString('hex');
   const previous=binding.value;
   binding.value=value;
+  const mode=value.autoWar?(value.autoCross?'both':'war'):value.autoCross?'cross':undefined;
+  if(mode!==binding.gvg?.mode){
+   binding.gvg?.stop();
+   binding.gvg=mode?new Gvg(controller,mode):null;
+  }
   if(!previous||previous.battlefield!==value.battlefield||previous.arena!==value.arena){
    const current=activityWindow(Date.now());
    const keep=current.active && previous?.[current.kind] && value[current.kind] && controller.fairyActivity.active;
@@ -130,7 +141,7 @@ class Activities{
   }
   const nextAt={};
   for(const key of ['beast','fox'])if(value[key])nextAt[key]=nextReminder(now,value[key],value[key+'Days']);
-  return {token:binding.token,value,windows,nextAt};
+  return {token:binding.token,value,windows,nextAt,gvg:binding.gvg?.message||'自动进场未开启'};
  }
 }
 module.exports={Activities,nextReminder,validate};

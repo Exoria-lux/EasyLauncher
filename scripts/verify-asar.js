@@ -25,6 +25,8 @@ async function main() {
       '/package.json',
       '/THIRD-PARTY-NOTICES.md',
       '/src/main/application.js',
+      '/src/main/gvg.js',
+      '/src/main/gvg-bridge.json',
       '/src/main/update-check.js',
       '/src/preload/bridge.js',
       '/src/renderer/launcher.html',

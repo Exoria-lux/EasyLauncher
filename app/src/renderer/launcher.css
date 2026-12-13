@@ -44,3 +44,12 @@ footer #quit{padding:0}
 #customRenderDensityForm input { width:82px; padding:4px 8px; }
 #customRenderDensityForm button { padding:0 10px; }
 #customRenderDensityForm button:hover:not(:disabled) { border-color:var(--accent); }
+
+/* Black-gold: lines are gold, so they cannot double as hover fills; use the warm near-blacks. */
+[data-theme=black-gold] .window-controls button:hover { background:var(--selection-hover); }
+[data-theme=black-gold] .settings-panel>summary:hover { background:var(--selection); }
+/* Black-gold: the gold outlines read better one pixel thicker on pure black. */
+[data-theme=black-gold] .game-card,
+[data-theme=black-gold] .settings,
+[data-theme=black-gold] .storage { border-width:2px; }
+[data-theme=black-gold] .settings-dialog { border-width:2px; }

@@ -19,9 +19,9 @@ function showError(error, target = message) {
   target.textContent = text.replace(/^(?:Uncaught Error: )?Error invoking remote method 'set-setting': (?:Error: )?/, '');
 }
 function applyTheme(t) {
-  for (const [key, value] of Object.entries({ accent:t.accent, 'accent-hover':t.accentHover, selection:t.selection, 'selection-hover':t.selectionHover, online:t.online, 'switch-off':t.switchOff, text:t.text, sub:t.sub, panel:t.panel, surface:t.surface, line:t.border })) document.documentElement.style.setProperty('--' + key, value);
+  for (const [key, value] of Object.entries({ accent:t.accent, 'accent-hover':t.accentHover, selection:t.selection, 'selection-hover':t.selectionHover, online:t.online, 'switch-off':t.switchOff, text:t.text, sub:t.sub, panel:t.panel, surface:t.surface, line:t.border, 'on-accent':t.onAccent })) if (value !== undefined) document.documentElement.style.setProperty('--' + key, value);
   document.body.style.background = t.gradient;
-  document.documentElement.dataset.theme = t.mode; document.documentElement.style.colorScheme = t.mode;
+  document.documentElement.dataset.theme = t.mode; document.documentElement.style.colorScheme = t.scheme || t.mode;
   document.getElementById('followSystem').checked = t.followSystem;
   const theme = document.getElementById('theme'); theme.disabled = t.followSystem; theme.value = t.mode;
 }

@@ -1870,7 +1870,7 @@
     function applyTheme(c) {
       if (!c) return;
       const root = document.documentElement;
-      root.dataset.theme = c.mode || 'light'; root.style.colorScheme = c.mode || 'light';
+      root.dataset.theme = c.mode || 'light'; root.style.colorScheme = c.scheme || c.mode || 'light';
       root.style.setProperty('--bg1', c.bg1);
       root.style.setProperty('--bg2', c.bg2);
       root.style.setProperty('--border', c.border);
@@ -1881,7 +1881,7 @@
       root.style.setProperty('--btnBorder', c.btnBorder);
       root.style.setProperty('--separator', c.separator);
       root.style.setProperty('--accent', c.accent);
-      for(const [key,value] of Object.entries({'accent-hover':c.accentHover,selection:c.selection,'selection-hover':c.selectionHover,online:c.online,'switch-off':c.switchOff,panel:c.panel,surface:c.surface}))root.style.setProperty('--'+key,value);
+      for(const [key,value] of Object.entries({'accent-hover':c.accentHover,selection:c.selection,'selection-hover':c.selectionHover,online:c.online,'switch-off':c.switchOff,panel:c.panel,surface:c.surface,'on-accent':c.onAccent}))if(value !== undefined)root.style.setProperty('--'+key,value);
     }
 
     // 页面加载完成后请求游戏信息

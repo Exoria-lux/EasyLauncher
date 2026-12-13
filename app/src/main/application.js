@@ -723,7 +723,7 @@ function start({ app, paths, settings, resource }) {
       const cancelBattle=()=>rounds.cancel(guest);
       try{
         if(action==='auto')win.on('resize',cancelBattle);
-        const result=await rounds.run({guest,controller,binding,service,valid,action,kind,notify});
+        const result=await rounds.run({guest,controller,binding,service,valid,action,kind,notify,retreat:options.retreat===true});
         notify(result);
       }catch(error){notify(error.message);}
       finally{win.removeListener('resize',cancelBattle);}
@@ -738,7 +738,13 @@ function start({ app, paths, settings, resource }) {
         const valid=()=>binding&&activities.bindings.get(controller)===binding&&
           !guest.isDestroyed()&&activeGuest()===id&&controller.hasAuthenticatedPlayer();
         const date=activities.state(controller).value.beastDate;
-        const seen=await require('./visible-beast').scanBeast(guest,valid).catch(()=>false);
+        let state;
+        try {
+          const check=()=>{if(!valid())throw Error('活动角色已变化');};
+          state=await require('./boss-entry').adapter(controller,'beast',check)('state');
+        } catch (_) { /* Optional adapter is unavailable during game startup. */ }
+        const seen=state==='open'||/^inside:[1-9]\d*$/.test(state)||
+          await require('./visible-beast').scanBeast(guest,valid).catch(()=>false);
         if(!valid())throw Error('请保持原角色在前台，重新打开活动页');
         if(seen)activities.markBeast(controller,date);
         return activities.state(controller);

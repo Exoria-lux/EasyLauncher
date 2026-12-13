@@ -1,8 +1,8 @@
 'use strict';
 
-// 1440 × 810 game viewport, excluding the launcher toolbar. Other layouts
-// need their own calibration. Never scale a guess into a material action.
-function recognize({width,height,data}){
+// Normalized 16:9 game viewport, excluding the toolbar. Require positive
+// screen evidence even when the activity model supplies an attempt count.
+function recognize({width,height,data},remaining){
  if(width!==1440||height!==810||data.length!==width*height*4)return 'unknown';
  function count(x,y,w,h,test){
   let n=0;
@@ -25,8 +25,9 @@ function recognize({width,height,data}){
      count(1261,697,54,25,blue)>530)return 'confirm';
   return panel<1000?'fight':'unknown';
  }
- if(count(882,46,110,49,gold)<1100||count(999,42,127,30,red)<350||
-    count(1002,77,20,16,red)!==41)return 'unknown';
+ if(count(882,46,110,49,gold)<1100||count(999,42,127,30,red)<350)return 'unknown';
+ if([0,1,2].includes(remaining))return 'map'+remaining;
+ if(count(1002,77,20,16,red)!==41)return 'unknown';
  const digit=count(993,78,9,14,red);
  if(digit===32&&count(994,82,2,6,red)>=10)return 'map0';
  if(digit===28&&count(997,81,1,8,red)===8)return 'map1';
@@ -104,10 +105,11 @@ async function autoBattle({kind,read,frame,check,click,notify,sleep,now}){
  }
  return '已确认通灵兽奖励，剩余攻击次数为 0';
 }
-async function capture(guest){
+async function capture(guest,remaining){
  const image=await guest.capturePage();
  const size=image.getSize();
- if(image.isEmpty()||size.width!==1440||size.height!==810)throw Error('活动助手目前仅支持 1440 × 810 游戏画面');
- return recognize({...size,data:image.toBitmap({scaleFactor:1})});
+ if(image.isEmpty()||size.width<720||size.height<405||Math.abs(size.width/size.height-16/9)>.01)return 'unknown';
+ const normalized=size.width===1440&&size.height===810?image:image.resize({width:1440,height:810,quality:'best'});
+ return recognize({width:1440,height:810,data:normalized.toBitmap({scaleFactor:1})},remaining);
 }
 module.exports={autoBattle,capture,recognize};

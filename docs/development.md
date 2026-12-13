@@ -66,3 +66,7 @@ npm run release:prepare -- /path/to/EasyLauncher-1.4.1-x64.zip /path/to/previous
 - 从 main 建分支，提交前运行 `npm run check`。界面改动请注明测试环境和未验证项。详见 [开发与审查指南](../AGENTS.md)。
 - 普通 PR 由 CI 和 CodeRabbit 检查，草稿转为待审后触发 CodeRabbit。维护者的 PR 同时启用 Codex 代码与安全审查，两项范围均在 Codex 仓库设置中选「团队 PR」。
 - 外部 PR 由维护者先看变更和检查结果，需要时再评论 `@codex review` 或 `@codex security review`。维护者确认问题解决后合并。
+
+### 限时活动适配器
+
+使用 Haxe 4.3.3 运行 `python3 scripts/activity/build.py`，将自编写的 `scripts/activity/EasyBoss.hx` 和生成的 `app/src/main/boss-adapter.json` 一起提交。常规增量构建直接使用已提交的适配器，无需安装 Haxe。

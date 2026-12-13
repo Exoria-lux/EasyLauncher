@@ -86,7 +86,7 @@ class ActivityRounds {
  checkForeground(){
   for(const job of this.jobs.values())if(!job.valid())job.cancel();
  }
- async run({guest,controller,binding,service,valid,action,kind,notify,retreat=false}){
+ async run({guest,controller,binding,service,valid,action,kind,notify,reserve,retreat=false}){
   if(!['fox','beast'].includes(kind)||!['enter','leave','once','native','auto'].includes(action)||
     (action==='native'&&kind!=='fox'))throw Error('活动操作无效');
   if(this.jobs.has(guest)||service.state(guest).mode!=='idle')throw Error('请先停止当前录制或回放');
@@ -123,7 +123,7 @@ class ActivityRounds {
     const {autoBattle,capture}=require('./activity-battle');
     const call=adapter(controller,kind,check);
     if(kind==='fox' && foxDelay(Date.now())===null)return '九尾仅在北京时间周四 20:10–20:59 可启动';
-    const entry=await enterBoss({kind,call,now,sleep,notify});
+    const entry=await enterBoss({kind,call,now,sleep,notify,reserve});
     if(entry.message)return entry.message;
     const verifyMap=async()=>{
      if(await call('state')!=='inside:'+entry.scene)throw Error('活动地图已变化，已停止');

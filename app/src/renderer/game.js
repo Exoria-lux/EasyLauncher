@@ -95,18 +95,6 @@
     function clearActivityReminders(id){
       for(const item of Array.from(reminders.children))if(item.dataset.guest===String(id))item.remove();
     }
-    window.easyIPC.on('activity-reminder',(_event,id,label)=>{
-      if(!label)return clearActivityReminders(id);
-      const tab=tabs.find(item=>guestIdFor(item)===id);
-      if(!tab)return;
-      const toast=document.createElement('button');
-      toast.className='activity-toast';
-      toast.dataset.guest=String(id);
-      toast.textContent=(tab.name||'标签 '+id)+' · '+label+' 到提醒时间了　×';
-      toast.onclick=()=>toast.remove();
-      reminders.appendChild(toast);
-      setTimeout(()=>toast.remove(),15000);
-    });
     const roundToasts=new Map();
     window.easyIPC.on('activity-round-status',(_event,id,message)=>{
       roundToasts.get(id)?.remove();

@@ -60,3 +60,18 @@ test('compiled adapter tracks the checked-in source',()=>{
  assert.equal(require('node:crypto').createHash('sha256').update(source).digest('hex'),built.source);
  assert.equal(Buffer.from(built.abc,'base64').readUInt32LE(),0x002e0010);
 });
+test('reserve once before entry, never when closed or when reservation fails',async()=>{
+ for(const state of ['open','closed','inside:12']){
+  const actions=[];
+  const opts={kind:'beast',now:()=>0,notify(){},sleep:async()=>{},
+   call:async action=>{actions.push(action);return action==='enter'?'sent':actions.includes('enter')?'inside:12':state;},
+   reserve:()=>actions.push('reserve')};
+  await enterBoss(opts);
+  assert.deepEqual(actions,state==='open'?['state','reserve','enter','state']:state==='closed'?['state']:['state','reserve']);
+  actions.length=0;
+  if(state==='open'){
+   await assert.rejects(enterBoss({...opts,reserve(){throw Error('已启动');}}),/已启动/);
+   assert.deepEqual(actions,['state']);
+  }
+ }
+});

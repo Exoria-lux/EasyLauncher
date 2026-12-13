@@ -31,12 +31,15 @@ function foxDelay(now){
 }
 
 // Reads may be retried while the game is loading. Never retry a dispatched entry.
-async function enterBoss({kind,call,now,sleep,notify}){
+async function enterBoss({kind,call,now,sleep,notify,reserve}){
  const limit=now()+18000;
  let sent=false,queried=false;
  while(now()<limit){
   const state=await call('state');
-  if(/^inside:[1-9]\d*$/.test(state))return {scene:Number(state.slice(7))};
+  if(/^inside:[1-9]\d*$/.test(state)){
+   if(!sent)reserve?.();
+   return {scene:Number(state.slice(7))};
+  }
   if(state==='busy'&&!sent)return {message:'当前角色忙，已跳过'};
   if(!sent && state==='closed'){
    if(kind==='beast')return {message:'组织未开启抓捕，已跳过'};
@@ -44,6 +47,7 @@ async function enterBoss({kind,call,now,sleep,notify}){
    return {message:'九尾尚未开放，已跳过'};
   }
   if(!sent && state==='open'){
+   reserve?.();
    notify('活动已开放，正在进场');
    const result=await call('enter');
    if(result!=='sent')return {message:'活动状态变化，未确认进场，已停止'};

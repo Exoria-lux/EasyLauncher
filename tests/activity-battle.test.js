@@ -2,9 +2,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {autoBattle,recognize}=require('../app/src/main/activity-battle');
-const {reminders}=require('../app/src/main/timed-activities');
-const {visibleBeast,scanBeast}=require('../app/src/main/visible-beast');
-
 function simulation({kind='beast',left=2,freeze,change,stop}={}){
  let time=0,view=kind==='fox'?'fight':'map'+left;
  const clicks=[];
@@ -50,18 +47,7 @@ test('native fox only retreats and confirms once after 3s, never clicks a reward
  assert.deepEqual(f.clicks.map(a=>a.slice(0,2)),[[1329,770],[1197,709]]);
  assert.ok(f.clicks[0][2]>=3000);
 });
-test('Thursday entry and battle times use Beijing time, beast only schedules a positive observation today',()=>{
- const now=Date.parse('2026-12-17T09:00:00Z');
- const settings={fox:'20:10',beastAuto:true};
- const times=date=>reminders(settings,now,date).map(([k,t])=>[k,new Date(t).toISOString().slice(5,16)]);
- assert.deepEqual(times('2026-12-16'),[['fox','12-17T12:10'],['fox','12-17T12:20']]);
- assert.deepEqual(times('2026-12-17').at(-1),['beast','12-17T10:00']);
- assert.equal(reminders(settings,now+3600000,'2026-12-17').length,2);
-});
 test('unknown images never authorize an action or indicate an activity',async()=>{
  const blank={width:1440,height:810,data:Buffer.alloc(1440*810*4)};
  assert.equal(recognize(blank),'unknown');
- assert.equal(visibleBeast(blank),false);
- let active=true;
- assert.equal(await scanBeast({capturePage:async()=>{active=false;return null;}},()=>active),false);
 });

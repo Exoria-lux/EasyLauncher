@@ -1,7 +1,6 @@
 'use strict';
 window.mountTimedActivities=function(root,invoke,id){
- const events={battlefield:'仙界战场',arena:'仙界竞技场',war:'忍界大战',cross:'跨服忍战',beast:'组织通灵兽',fox:'九尾入侵'};
- const fairy=k=>k==='battlefield'||k==='arena';
+ const events={battlefield:'仙界战场',arena:'仙界竞技场',beast:'组织通灵兽',fox:'九尾入侵'};
  const days=[1,2,3,4,5,6,0];
  function boss(k){
   const beast=k==='beast';
@@ -10,23 +9,37 @@ window.mountTimedActivities=function(root,invoke,id){
    '进场后请开启游戏自带的自动战斗。默认只进场，不会撤退。';
   return '<section class="activity-boss"><h3>'+events[k]+(beast?'':' · 未经测试')+'</h3><div>'+timing+'</div>'+
    '<small class="activity-hint">'+hint+'</small>'+
-   (beast?'<label>当天识别到活动时提醒<input type="checkbox" name="beastAuto"></label><small data-scan></small>':
-    '<label>进场和开战时提醒<input type="checkbox" name="fox"></label>'+
+   (beast?'<label><span>自动抓捕组织通灵兽</span><input type="checkbox" name="beastCapture"></label>'+
+    '<div data-schedule hidden><div class="activity-days">'+
+    '<label><input type="radio" name="beastMode" value="auto" checked>自动识别</label>'+
+    '<label><input type="radio" name="beastMode" value="manual">手动设置</label></div>'+
+    '<div data-reservation hidden><div class="activity-days">'+days.map((d,i)=>
+     '<label><input type="checkbox" data-day="'+d+'">周'+'一二三四五六日'[i]+'</label>').join('')+
+    '</div><label><span>预约时间（北京时间）</span><input type="text" name="captureTime" maxlength="5" value="18:00"></label></div>'+
+    '<small data-policy></small><small data-capture></small></div>':
     '<label>本次开战 3 秒后撤退一次<input type="checkbox" name="retreat"></label>')+
    '<button type="button" class="activity-auto" data-kind="'+k+'" data-round="auto">'+(beast?'检查并抓捕':'进入九尾')+'</button>'+
-   '<small data-next="'+k+'"></small></section>';
+   '</section>';
  }
  root.innerHTML='<form><fieldset disabled><div class="activity-boss-grid">'+boss('beast')+boss('fox')+'</div>'+
   '<h3>自动报名及进入 · 北京时间</h3>'+
   ['battlefield','arena'].map(k=>'<label><span>'+events[k]+'</span><small></small><input type="checkbox" name="'+k+'"></label>').join('')+
-  '<details class="activity-guide"><summary>忍战提醒 · 北京时间，留空关闭</summary>'+
-  ['war','cross'].map(k=>'<label><span>'+events[k]+'</span><input type="text" maxlength="5" placeholder="HH:MM" name="'+k+'"></label>').join('')+'</details>'+
   '<button type="submit">保存设置</button></fieldset><p role="status">正在读取角色设置…</p></form>';
  const form=root.querySelector('form'),fields=form.querySelector('fieldset'),status=form.querySelector('p[role=status]');
  let data,closed=false,interval,inFlight;
  form.elements.retreat.onchange=()=>{
   form.querySelector('[data-kind=fox]').textContent=form.elements.retreat.checked?'进场并等待撤退':'进入九尾';
  };
+ const reservations=[...form.querySelectorAll('[data-day]')];
+ function showSchedule(){
+  const manual=form.elements.beastMode.value==='manual';
+  form.querySelector('[data-schedule]').hidden=!form.elements.beastCapture.checked;
+  form.querySelector('[data-reservation]').hidden=!manual;
+  form.querySelector('[data-policy]').textContent=(manual?'每周选 1–2 天，预约时间起至 23:00':'每天 18:00–23:00（北京时间）')+
+   '，角色在前台且空闲时每分钟检查。保存后生效，自动消耗剩余次数。';
+ }
+ form.elements.beastCapture.onchange=showSchedule;
+ for(const mode of form.querySelectorAll('[name=beastMode]'))mode.onchange=showSchedule;
  const draw=()=>{
   const now=Date.now();
   for(const k of ['arena','battlefield']){
@@ -43,33 +56,34 @@ window.mountTimedActivities=function(root,invoke,id){
   inFlight=request;
   const value={};
   for(const k of ['battlefield','arena'])value[k]=form.elements[k].checked;
-  for(const k of ['war','cross'])value[k]=form.elements[k].value.trim();
-  value.fox=form.elements.fox.checked?'20:10':'';
-  value.foxDays=[4];
-  value.beastAuto=form.elements.beastAuto.checked;
   if(save){
-   // Preserve earlier custom reminders without using manual records as quotas.
-   value.beast=value.beastAuto?'':data.value.beast||'';
-   value.beastDays=data.value.beastDays||days;
-   value.beastDate=data.value.beastDate;
-   value.beastCount=data.value.beastCount||0;
-   value.foxDone=!!data.value.foxDone;
+   value.beastCapture=form.elements.beastCapture.checked;
+   value.beastMode=form.elements.beastMode.value;
+   value.captureDays=reservations.filter(el=>el.checked).map(el=>Number(el.dataset.day));
+   value.captureTime=form.elements.captureTime.value.trim();
+   if(!value.beastCapture||value.beastMode==='auto'){
+    value.captureTime=data.value.captureTime||'18:00';
+    value.captureDays=data.value.captureDays||[];
+   }
+   if(value.beastCapture&&!data.value.beastCapture&&
+      !window.confirm('保存后该角色会在活动开放时自动进场，用完剩余攻击次数。切换标签可停止，当天不会自动重试。确认开启？')){
+    inFlight=null;return;
+   }
    fields.disabled=true;
   }
   try{
-   const payload=save?{value,token:data.token}:data?null:{scan:true};
+   const payload=save?{value,token:data.token}:null;
    const next=await invoke('timed-activities',id,payload);
    if(closed||inFlight!==request)return;
    if(!save&&data&&data.token!==next.token){status.textContent='角色或配置已变化，请重新打开活动页';clearInterval(interval);data=null;return;}
-   form.querySelector('[data-scan]').textContent=next.beastSeen?'今天已识别到通灵兽抓捕。':'';
-   for(const k of ['beast','fox']){
-    const at=next.nextAt?.[k];
-    const when=at?new Date(at+28800000).toISOString().slice(5,16).replace('T',' '):k==='beast'&&next.value.beastAuto?'今日暂无待提醒场次':'关闭';
-    form.querySelector('[data-next="'+k+'"]').textContent='已保存的下次提醒 · '+when;
-   }
+   form.querySelector('[data-capture]').textContent=next.captureStatus||'';
    if(!data||save){
-    form.elements.beastAuto.checked=!!next.value.beastAuto;
-    for(const k of Object.keys(events).filter(k=>k!=='beast'))form.elements[k][fairy(k)||k==='fox'?'checked':'value']=k==='fox'?!!next.value[k]:next.value[k];
+    form.elements.beastCapture.checked=!!next.value.beastCapture;
+    form.elements.beastMode.value=next.value.beastMode||'auto';
+    form.elements.captureTime.value=next.value.captureTime||'18:00';
+    for(const el of reservations)el.checked=(next.value.captureDays||[]).includes(Number(el.dataset.day));
+    showSchedule();
+    for(const k of ['battlefield','arena'])form.elements[k].checked=next.value[k];
     status.textContent=save?'设置已保存':'';
    }
    data=next;draw();
@@ -83,7 +97,7 @@ window.mountTimedActivities=function(root,invoke,id){
    const retreat=kind==='fox'&&form.elements.retreat.checked;
    const message=kind==='beast'?'活动开放时会进场并用完剩余攻击次数（最多两次），每次战斗 3 秒后撤退并确认奖励。':
     retreat?'九尾未经实测。进场后请开启游戏自动战斗。检测到战斗持续 3 秒将撤退一次，可能影响奖励。':'九尾未经实测。本次仅进场，不会撤退。';
-   if(!window.confirm(message+'切换标签可停止。未保存的提醒设置会丢失。确定继续？'))return;
+   if(!window.confirm(message+'切换标签可停止。未保存的设置会丢失。确定继续？'))return;
    const token=data.token;
    window.EasyDailyPanel.close();
    invoke('activity-round',id,{action,kind,token,retreat}).catch(e=>window.alert(e.message));

@@ -435,7 +435,7 @@ window.EasyDailyPanel=(()=>{
    toggle.textContent=showingActivities?'日常任务':'限时活动';
    query('#dailyTitle').textContent=showingActivities?'限时活动':'自动日常';
    query('.daily-header p').textContent=showingActivities?'按角色保存，与日常队列独立运行':'当前标签页的任务队列，按顺序执行';
-   query('.daily-footer').textContent=showingActivities?'提醒仅在该角色在线时显示，不代表活动已开放。':'仅操作打开页面时选中的标签页。关闭页面不会停止队列。运行期间无法切换或编辑配置。';
+   query('.daily-footer').textContent=showingActivities?'自动抓捕仅在当前角色处于前台且空闲时运行。切换标签可停止。':'仅操作打开页面时选中的标签页。关闭页面不会停止队列。运行期间无法切换或编辑配置。';
    if(showingActivities)disposeActivity=window.mountTimedActivities(query('.activity-view'),invoke,guestId);
    else refresh();
   };

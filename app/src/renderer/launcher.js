@@ -216,14 +216,20 @@ async function initialize() {
 }
 initialize().catch(showError);
 
-document.getElementById('diagnostics').onclick=async()=>{
+document.getElementById('shareDiagnostics').onclick=()=>runDiagnostics('share-diagnostics');
+document.getElementById('diagnostics').onclick=()=>runDiagnostics('export-diagnostics');
+async function runDiagnostics(channel){
   const status=document.getElementById('diagnosticStatus');
+  const buttons=['diagnostics','shareDiagnostics'].map(id=>document.getElementById(id));
+  buttons.forEach(button=>{button.disabled=true;});
+  status.textContent='';
   try{
-    const result=await api.invoke('export-diagnostics');
+    const result=await api.invoke(channel);
     if(result)status.textContent=result.message;
   }
-  catch(error){showError(error,status);}
-};
+  catch{status.textContent='无法生成诊断报告，请重试。';}
+  finally{buttons.forEach(button=>{button.disabled=false;});}
+}
 async function manageBackup(action,name) {
   const status = document.getElementById('backupStatus');
   const history = document.getElementById('backupHistory');

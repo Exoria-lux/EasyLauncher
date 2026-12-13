@@ -17,6 +17,7 @@
       if(channel==='timed-activities'){
         if(id?.value){
           check(id.token==='mixed'&&!('items' in id.value),'no queue data in activity settings');
+          check(id.value.autoWar&&!id.value.autoCross,'save separate gvg toggles');
           timedSaves++;
         }
         const w={start:Date.now()+60000,end:Date.now()+120000};
@@ -42,12 +43,17 @@
     }
     try {
       await open('escort');
-      check(!get('.activity-toggle')&&get('.daily-plan-count').textContent==='8 项','combined count');
+      check(!get('.activity-toggle')&&get('.daily-plan-count').textContent==='10 项','combined count');
       check(get('.timed-overview').textContent.includes('已开启 1 项'),'separate timed count');
       get('.daily-add-toggle').click();
       check(get('.daily-add-toggle').textContent==='收起','shelf is not a submit action');
       get('[data-library=timed]').click();
       check(get('.daily-shelf-cards').hidden&&get('[data-timed=fox]').textContent.includes('手动启动'),'timed library');
+      get('[data-timed=autoWar]').click();
+      check(get('[data-activity=autoWar]').open&&!get('[name=autoWar]').checked&&!get('[name=autoCross]').checked,'gvg opt-in');
+      get('[name=autoWar]').click();
+      check(get('[data-activity=autoWar] [data-state]').textContent==='待保存','gvg pending');
+      get('.daily-add-toggle').click();
       get('[data-timed=beast]').click();
       check(get('[data-activity=beast]').open&&get('.daily-shelf').hidden&&!saves,'jump without queue edits');
       get('[name=battlefield]').click();
@@ -57,6 +63,7 @@
       await tick();
       check(timedSaves===1&&saves===0,'activity save isolated from daily queue');
       get('[data-activity=beast]').open=false;
+      get('[data-activity=autoWar]').open=false;
       const formation = () => get('[data-focus="escort-formation"]');
       formation().click();
       const first = get('[data-field="formation"][data-choice="1"]');

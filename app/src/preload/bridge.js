@@ -20,6 +20,7 @@ invoke.add('team-dungeon');
 invoke.add('abundance');
 invoke.add('timed-activities');
 invoke.add('activity-round');
+receive.add('gvg-status');
 receive.add('activity-round-status');
 invoke.add('daily-queue');
 invoke.add('meow-quiz');

@@ -4,6 +4,7 @@ const fs=require('fs');
 const {randomBytes}=require('crypto');
 const {atomicWrite}=require('./settings');
 const {activityWindow}=require('./fairy-activity');
+const {Gvg}=require('./gvg');
 const beijingDate=now=>new Date(now+28800000).toISOString().slice(0,10);
 function validate(value){
  const result={};
@@ -11,11 +12,15 @@ function validate(value){
   if(typeof value?.[key]!=='boolean')throw Error('仙界开关无效');
   result[key]=value[key];
  }
+ for(const key of ['autoWar','autoCross']){
+  if(value[key]!==undefined && typeof value[key]!=='boolean')throw Error('忍战开关无效');
+  result[key]=value[key]===true;
+ }
  return {...result,...schedule(value)};
 }
 class Activities{
  constructor(file,legacy){
-  this.file=file;this.legacy=legacy;this.roles=null;this.bindings=new Map();this.results=new Map();
+  this.file=file;this.legacy=legacy;this.roles=null;this.bindings=new Map();this.results=new Map();this.gvgHistory=new Map();
  }
  read(key){
   if(!this.roles){
@@ -26,9 +31,9 @@ class Activities{
   const enabled=!!this.legacy();
   return validate(this.roles[key]??{battlefield:enabled,arena:enabled});
  }
- bind(controller,key,capture){
+ bind(controller,key,capture,notify,bossBusy){
   this.release(controller);
-  const binding={key,capture};
+  const binding={key,capture,notify,bossBusy};
   controller.fairyActivity.completed=this.results.get(key)||new Set();
   this.results.set(key,controller.fairyActivity.completed);
   this.bindings.set(controller,binding);
@@ -37,6 +42,8 @@ class Activities{
  }
  release(controller){
   const binding=this.bindings.get(controller);
+  binding?.gvg?.stop();
+  binding?.notify?.(null);
   clearTimeout(binding?.captureTimer);
   this.bindings.delete(controller);
   controller.fairyActivityEnabled=()=>false;
@@ -52,6 +59,12 @@ class Activities{
   binding.token=randomBytes(16).toString('hex');
   const previous=binding.value;
   binding.value=value;
+  const mode=value.autoWar?(value.autoCross?'both':'war'):value.autoCross?'cross':undefined;
+  if(mode!==binding.gvg?.mode){
+   binding.gvg?.stop();
+   if(mode&&!this.gvgHistory.has(binding.key))this.gvgHistory.set(binding.key,new Map());
+   binding.gvg=mode?new Gvg(controller,mode,undefined,this.gvgHistory.get(binding.key),binding.notify,binding.bossBusy):null;
+  }
   binding.captureStatus='';
   watch(binding,()=>this.bindings.get(controller)===binding);
   if(!previous||previous.battlefield!==value.battlefield||previous.arena!==value.arena){
@@ -102,7 +115,7 @@ class Activities{
    windows[kind]={start:w.start,end:w.end,finished:controller.fairyActivity.completed.has(w.key)};
   }
   const captureStatus=this.roles[key]?.captureDate===beijingDate(now)?'今日已启动，不再自动重试':binding.captureStatus;
-  return {token:binding.token,value,windows,captureStatus};
+  return {token:binding.token,value,windows,captureStatus,gvg:binding.gvg?.message||'自动进场未开启'};
  }
 }
 module.exports={Activities,validate};

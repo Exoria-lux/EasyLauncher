@@ -1,6 +1,8 @@
 'use strict';
 window.mountTimedActivities=function(root,invoke,id,shelf,overview,reveal){
- const events={battlefield:'仙界战场',arena:'仙界竞技场',beast:'组织通灵兽',fox:'九尾入侵'};
+ const events={battlefield:'仙界战场',arena:'仙界竞技场',autoWar:'忍界大战',autoCross:'跨服忍战',beast:'组织通灵兽',fox:'九尾入侵'};
+ const wars=['autoWar','autoCross'];
+ const toggles=['battlefield','arena',...wars];
  const days=[1,2,3,4,5,6,0];
  function boss(k){
   const beast=k==='beast';
@@ -21,6 +23,10 @@ window.mountTimedActivities=function(root,invoke,id,shelf,overview,reveal){
  const keys=Object.keys(events);
  function row(k){
   const content=k==='fox'||k==='beast'?boss(k):
+   wars.includes(k)?
+    '<label><span>有资格时自动进场 · 实验性</span><input type="checkbox" name="'+k+'"></label>'+
+    '<small class="activity-hint">每天 19:00–23:00 检查，可能打开组织页面。两项都开时优先跨服。请自行报名和战斗。识别人满就停止本轮，请手动鼓舞（自动鼓舞待开发）。未确认进场最多重试 3 次。</small>'+
+    '<small data-gvg></small>':
    '<label><span>到点自动报名并尝试进场</span><input type="checkbox" name="'+k+'"></label>';
   return '<details class="timed-row" data-activity="'+k+'"><summary><strong>'+events[k]+
    (k==='fox'?' · 未经测试':'')+'</strong><span data-timing></span><small data-state></small></summary>'+
@@ -91,6 +97,10 @@ window.mountTimedActivities=function(root,invoke,id,shelf,overview,reveal){
    display(k,k==='arena'?'周六 15:30':'周二、周日 19:30',w.start,value[k],
     finished?'本场检查结束':'监测中',finished);
   }
+  for(const k of wars){
+   display(k,'每天 19:00–23:00',next(days,19,0,23),value[k],'监测中');
+   rows[k].querySelector('[data-gvg]').textContent=value[k]?data.gvg||'':'';
+  }
   const manual=value.beastMode==='manual',week=manual?value.captureDays:days;
   const time=manual?value.captureTime:'18:00';
   const [hour,minute]=time.split(':').map(Number);
@@ -110,7 +120,7 @@ window.mountTimedActivities=function(root,invoke,id,shelf,overview,reveal){
   const request={save};
   inFlight=request;
   const value={};
-  for(const k of ['battlefield','arena'])value[k]=form.elements[k].checked;
+  for(const k of toggles)value[k]=form.elements[k].checked;
   if(save){
    value.beastCapture=form.elements.beastCapture.checked;
    value.beastMode=form.elements.beastMode.value;
@@ -139,7 +149,7 @@ window.mountTimedActivities=function(root,invoke,id,shelf,overview,reveal){
     form.elements.captureTime.value=next.value.captureTime||'18:00';
     for(const el of reservations)el.checked=(next.value.captureDays||[]).includes(Number(el.dataset.day));
     showSchedule();
-    for(const k of ['battlefield','arena'])form.elements[k].checked=next.value[k];
+    for(const k of toggles)form.elements[k].checked=!!next.value[k];
     status.textContent=save?'设置已保存':'';
    }
    data=next;draw();

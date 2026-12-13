@@ -384,7 +384,9 @@ function start({ app, paths, settings, resource }) {
             activities.bind(controller,qq+':'+zoneId,token=>{
               if(guest.isDestroyed()||activeGuest()!==guest.id||visibleGuests.get(win)!==guest.id)return;
               return runActivity(win,guest.id,{kind:'beast',action:'auto',token},true);
-            });
+            },notice=>{
+              if(!guest.isDestroyed()&&!win.isDestroyed())win.webContents.send('gvg-status',guest.id,notice?.message);
+            },()=>rounds.jobs.has(guest));
             controller.confirmLogin();
             stopPower?.();
             stopPower = power.bind({
@@ -473,6 +475,10 @@ function start({ app, paths, settings, resource }) {
       const binding=activities.bindings.get(controller);
       const {action,kind,token}=options;
       if(!binding||binding.token!==token)throw Error('请重新打开当前角色的活动页');
+      if(binding.gvg?.attempt||binding.gvg?.request){
+        if(scheduled)return;
+        throw Error('正在检查忍战或确认进场，请稍后再试');
+      }
       if(scheduled&&(!activities.canCapture(binding,Date.now())||rounds.jobs.has(guest)))return;
       const service=getRecorder();
       const valid=()=>recorder===service && !guest.isDestroyed() && !win.isDestroyed() &&
@@ -483,7 +489,7 @@ function start({ app, paths, settings, resource }) {
         require('./ninja-awakening').officialGuest(guest);
       if(scheduled){
         if(!valid()||service.state(guest).mode!=='idle')return;
-        const check=()=>{if(!valid()||rounds.jobs.has(guest))throw Error('等待前台角色空闲');};
+        const check=()=>{if(!valid()||rounds.jobs.has(guest)||binding.gvg?.request||binding.gvg?.attempt)throw Error('等待前台角色空闲');};
         const state=await require('./boss-entry').adapter(controller,'beast',check)('state');
         check();
         if(state!=='open'&&!/^inside:[1-9]\d*$/.test(state)){

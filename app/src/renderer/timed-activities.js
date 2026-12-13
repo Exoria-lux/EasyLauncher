@@ -1,14 +1,12 @@
 'use strict';
-window.mountTimedActivities=function(root,invoke,id){
+window.mountTimedActivities=function(root,invoke,id,shelf,overview,reveal){
  const events={battlefield:'仙界战场',arena:'仙界竞技场',beast:'组织通灵兽',fox:'九尾入侵'};
  const days=[1,2,3,4,5,6,0];
  function boss(k){
   const beast=k==='beast';
-  const timing=beast?'组织预约 · 每周最多两轮，每轮两次':'每周四 · 20:10 进场，20:20 开战';
   const hint=beast?'自动检查是否开放，未开放就跳过。进场后按剩余次数开战，每次战斗 3 秒后撤退并确认奖励。':
    '进场后请开启游戏自带的自动战斗。默认只进场，不会撤退。';
-  return '<section class="activity-boss"><h3>'+events[k]+(beast?'':' · 未经测试')+'</h3><div>'+timing+'</div>'+
-   '<small class="activity-hint">'+hint+'</small>'+
+  return '<small class="activity-hint">'+hint+'</small>'+
    (beast?'<label><span>自动抓捕组织通灵兽</span><input type="checkbox" name="beastCapture"></label>'+
     '<div data-schedule hidden><div class="activity-days">'+
     '<label><input type="radio" name="beastMode" value="auto" checked>自动识别</label>'+
@@ -18,13 +16,29 @@ window.mountTimedActivities=function(root,invoke,id){
     '</div><label><span>预约时间（北京时间）</span><input type="text" name="captureTime" maxlength="5" value="18:00"></label></div>'+
     '<small data-policy></small><small data-capture></small></div>':
     '<label>本次开战 3 秒后撤退一次<input type="checkbox" name="retreat"></label>')+
-   '<button type="button" class="activity-auto" data-kind="'+k+'" data-round="auto">'+(beast?'检查并抓捕':'进入九尾')+'</button>'+
-   '</section>';
+   '<button type="button" class="activity-auto" data-kind="'+k+'" data-round="auto">'+(beast?'检查并抓捕':'进入九尾')+'</button>';
  }
- root.innerHTML='<form><fieldset disabled><div class="activity-boss-grid">'+boss('beast')+boss('fox')+'</div>'+
-  '<h3>自动报名及进入 · 北京时间</h3>'+
-  ['battlefield','arena'].map(k=>'<label><span>'+events[k]+'</span><small></small><input type="checkbox" name="'+k+'"></label>').join('')+
-  '<button type="submit">保存设置</button></fieldset><p role="status">正在读取角色设置…</p></form>';
+ const keys=Object.keys(events);
+ function row(k){
+  const content=k==='fox'||k==='beast'?boss(k):
+   '<label><span>到点自动报名并尝试进场</span><input type="checkbox" name="'+k+'"></label>';
+  return '<details class="timed-row" data-activity="'+k+'"><summary><strong>'+events[k]+
+   (k==='fox'?' · 未经测试':'')+'</strong><span data-timing></span><small data-state></small></summary>'+
+   '<div class="timed-options">'+content+'</div></details>';
+ }
+ root.innerHTML='<h4 class="task-heading">限时活动 <span>'+keys.length+' 项</span><small>本角色共用 · 北京时间</small></h4>'+
+  '<form><fieldset disabled>'+keys.map(row).join('')+
+  '<div class="timed-save"><p role="status">正在读取角色设置…</p><button type="submit">保存限时设置</button></div></fieldset></form>';
+ shelf.innerHTML=keys.map(k=>'<button type="button" class="daily-available" data-timed="'+k+'">'+events[k]+
+  '<span>'+(k==='fox'?'手动启动':'设置')+'</span></button>').join('');
+ const rows={};
+ for(const k of keys){
+  const item=rows[k]=root.querySelector('[data-activity="'+k+'"]');
+  shelf.querySelector('[data-timed="'+k+'"]').onclick=()=>{
+   item.open=true;
+   reveal(item);
+  };
+ }
  const form=root.querySelector('form'),fields=form.querySelector('fieldset'),status=form.querySelector('p[role=status]');
  let data,closed=false,interval,inFlight;
  form.elements.retreat.onchange=()=>{
@@ -40,15 +54,56 @@ window.mountTimedActivities=function(root,invoke,id){
  }
  form.elements.beastCapture.onchange=showSchedule;
  for(const mode of form.querySelectorAll('[name=beastMode]'))mode.onchange=showSchedule;
- const draw=()=>{
-  const now=Date.now();
-  for(const k of ['arena','battlefield']){
-   const w=data.windows[k],d=Math.max(0,Math.ceil((w.start-now)/1000));
-   const hint=d?Math.floor(d/86400)+' 天 '+new Date(d*1000).toISOString().slice(11,19):
-    now>=w.end?'本场已结束':w.finished?'本场检查结束':data.value[k]?'本场监测中':'未开启';
-   form.elements[k].previousElementSibling.textContent=(k==='arena'?'周六 15:30':'周二、周日 19:30')+' · '+hint;
+ const dirty=new Set();
+ form.addEventListener('input',event=>{
+  const key=event.target.closest('[data-activity]')?.dataset.activity;
+  if(!data||!key||key==='fox')return;
+  dirty.add(key);
+  status.textContent='限时设置尚未保存';
+  draw();
+ });
+ const offset=8*3600000,day=86400000;
+ function countdown(ms){
+  const seconds=Math.ceil(ms/1000);
+  return (seconds>=86400?Math.floor(seconds/86400)+' 天 ':'')+new Date(seconds*1000).toISOString().slice(11,19);
+ }
+ function draw(){
+  const now=Date.now(),value=data.value,upcoming=[];
+  const midnight=Math.floor((now+offset)/day)*day-offset;
+  function next(week,hour,minute,endHour){
+   for(let i=0;i<=7;i++){
+    const date=midnight+i*day;
+    if(week.includes(new Date(date+offset).getUTCDay())&&now<date+endHour*3600000)
+     return date+(hour*60+minute)*60000;
+   }
   }
- };
+  function display(k,label,start,enabled,live,finished=false){
+   const remaining=start>now?countdown(start-now):'';
+   rows[k].querySelector('[data-timing]').textContent=dirty.has(k)?'':label;
+   rows[k].querySelector('[data-state]').textContent=dirty.has(k)?'待保存':k==='fox'?(remaining?'手动 · '+remaining:live):
+    !enabled?'未开启':remaining?remaining:live;
+   rows[k].classList.toggle('is-enabled',enabled);
+   if(enabled)upcoming.push({k,start,remaining,live,finished});
+  }
+  for(const k of ['arena','battlefield']){
+   const w=data.windows[k];
+   const finished=w.finished||now>=w.end;
+   display(k,k==='arena'?'周六 15:30':'周二、周日 19:30',w.start,value[k],
+    finished?'本场检查结束':'监测中',finished);
+  }
+  const manual=value.beastMode==='manual',week=manual?value.captureDays:days;
+  const time=manual?value.captureTime:'18:00';
+  const [hour,minute]=time.split(':').map(Number);
+  const label=manual&&week.length?week.map(d=>'周'+'日一二三四五六'[d]).join('、')+' '+time:'自动识别 · 18:00–23:00';
+  const reserved=data.captureStatus==='今日已启动，不再自动重试';
+  const start=next(week,hour,minute,23);
+  display('beast',label,start,value.beastCapture,data.captureStatus||'等待前台检查',reserved&&start<=now);
+  const fox=next([4],20,10,21);
+  display('fox','周四 20:10 进场 · 20:20 开战',fox,false,now<fox+600000?'开战前 '+countdown(fox+600000-now):'手动启动');
+  upcoming.sort((a,b)=>a.start-b.start);
+  const first=upcoming.find(item=>!item.finished);
+  overview.textContent='限时活动 · 已开启 '+upcoming.length+' 项'+(first?'　'+events[first.k]+' '+(first.remaining||first.live):'')+'　›';
+ }
  async function sync(save){
   if(closed || (inFlight && (!save || inFlight.save)))return;
   // A user write supersedes a pending poll. Ignore its late response and cleanup.
@@ -75,9 +130,10 @@ window.mountTimedActivities=function(root,invoke,id){
    const payload=save?{value,token:data.token}:null;
    const next=await invoke('timed-activities',id,payload);
    if(closed||inFlight!==request)return;
-   if(!save&&data&&data.token!==next.token){status.textContent='角色或配置已变化，请重新打开活动页';clearInterval(interval);data=null;return;}
+   if(!save&&data&&data.token!==next.token){status.textContent='角色或配置已变化，请重新打开活动页';clearInterval(interval);overview.textContent='限时设置已变化，请重新打开';data=null;return;}
    form.querySelector('[data-capture]').textContent=next.captureStatus||'';
    if(!data||save){
+    dirty.clear();
     form.elements.beastCapture.checked=!!next.value.beastCapture;
     form.elements.beastMode.value=next.value.beastMode||'auto';
     form.elements.captureTime.value=next.value.captureTime||'18:00';
@@ -107,5 +163,5 @@ window.mountTimedActivities=function(root,invoke,id){
  let ticks=0;
  interval=setInterval(()=>{if(data)draw();if(++ticks%15===0)sync(false);},1000);
  sync(false);
- return ()=>{closed=true;clearInterval(interval);};
+ return {count:keys.length,dispose(){closed=true;clearInterval(interval);}};
 };

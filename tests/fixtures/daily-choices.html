@@ -12,10 +12,19 @@
     const state = {configurationId: 'default', configurations: [{id:'default', name:'测试'}],
       planRevision: 1, items: ['escort', 'wanted', 'survival', 'team-dungeon'].map(type => ({type, enabled: true,
         options: window.EasyDailyTasks.normalize(type)})), results: {}, activity: []};
-    let saves = 0, deletion;
+    let saves = 0, timedSaves = 0, deletion;
     async function invoke(channel, action, id, payload) {
+      if(channel==='timed-activities'){
+        if(id?.value){
+          check(id.token==='mixed'&&!('items' in id.value),'no queue data in activity settings');
+          timedSaves++;
+        }
+        const w={start:Date.now()+60000,end:Date.now()+120000};
+        return {token:'mixed',windows:{arena:w,battlefield:w},value:{arena:false,battlefield:true}};
+      }
       if (action === 'delete') deletion = payload;
       if (action === 'save') {
+        check(!('beastCapture' in payload),'no timed settings in daily saves');
         state.items = payload.items;
         state.planRevision++;
         saves++;
@@ -33,6 +42,21 @@
     }
     try {
       await open('escort');
+      check(!get('.activity-toggle')&&get('.daily-plan-count').textContent==='8 项','combined count');
+      check(get('.timed-overview').textContent.includes('已开启 1 项'),'separate timed count');
+      get('.daily-add-toggle').click();
+      check(get('.daily-add-toggle').textContent==='收起','shelf is not a submit action');
+      get('[data-library=timed]').click();
+      check(get('.daily-shelf-cards').hidden&&get('[data-timed=fox]').textContent.includes('手动启动'),'timed library');
+      get('[data-timed=beast]').click();
+      check(get('[data-activity=beast]').open&&get('.daily-shelf').hidden&&!saves,'jump without queue edits');
+      get('[name=battlefield]').click();
+      check(get('[data-activity=battlefield] [data-state]').textContent==='待保存','staged settings labelled');
+      check(get('.timed-overview').textContent.includes('已开启 1 项'),'draft must not alter saved status');
+      get('.activity-view button[type=submit]').click();
+      await tick();
+      check(timedSaves===1&&saves===0,'activity save isolated from daily queue');
+      get('[data-activity=beast]').open=false;
       const formation = () => get('[data-focus="escort-formation"]');
       formation().click();
       const first = get('[data-field="formation"][data-choice="1"]');
@@ -77,6 +101,7 @@
       check(deletion.expectedId === 'default' && deletion.expectedRevision === verifiedRevision, 'delete uses the revision shown when the dialog opened');
       state.active = true;
       await open('wanted');
+      check(!get('.daily-add-toggle').disabled,'timed library remains available during a run');
       check(!get('.daily-choice') && !!get('.daily-choice-disabled:disabled'), 'running queue locks fields');
       let saved, poll, finishRead, blockRead=false;
       const realInterval=window.setInterval;
@@ -95,7 +120,7 @@
         return activity;
       }});
       await tick();
-      check(get('.daily-workspace').hidden && get('[name=battlefield]').checked,'activities without daily');
+      check(get('.timed-only') && !get('.daily-monitor').getClientRects().length && get('[name=battlefield]').checked,'activities without daily');
       check(get('.activity-view').textContent.includes('未经测试'),'fox test status');
       window.setInterval=realInterval;
       check(!document.querySelector('[data-round=native],[name=beastCount]'),'no recordings or manual quotas');

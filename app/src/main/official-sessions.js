@@ -1,6 +1,7 @@
 'use strict';
+const { OFFICIAL, QQGAME } = require('./game-runtime');
 const crypto = require('crypto');
-const { normalizeUin, isQQGameHall } = require('./credentials');
+const { normalizeUin, isQQGameHall, captureSessionTicket, applySessionTicket } = require('./credentials');
 const { clearGameSessionStorage } = require('./game-partitions');
 
 class OfficialSessions {
@@ -32,7 +33,7 @@ class OfficialSessions {
     const partition = role?.browserPartition;
     if (!partition || this.pendingUnlinks.has(partition)) return {...card,deviceRemembered:false};
     const ctx = this.live.get(partition);
-    const pending = !!ctx?.unverified.size;
+    const pending = !!ctx?.unverified.size || !!ctx?.switchingZone;
     const reusableGuests = !ctx || ctx.revoked || pending ? [] : [...(guests || [])]
       .filter(guest => !guest.isDestroyed() && guest.session === this.fromPartition(partition))
       .map(guest => guest.id);
@@ -55,6 +56,18 @@ class OfficialSessions {
     if (plans.has(tabId)) throw new Error('游戏标签已准备');
     let partition = mode === 'temporary' ? undefined : role?.browserPartition;
     if (this.pendingUnlinks.has(partition)) partition = undefined;
+    // Explicit zone switch only. Never assign the source profile to the new card,
+    // copy cookies or use a profile that already has tabs or pending opens.
+    const origin = qq && card.zoneId && card.zoneId !== zone && this.accounts.findZone(qq, card.zoneId);
+    const switchingZone = !!(!role && mode !== 'temporary' && origin?.browserPartition &&
+      origin.id === card.id && !this.wasRevoked(qq, card.zoneId, true, requestSerial) &&
+      !this.pendingUnlinks.has(origin.browserPartition) && !this.live.has(origin.browserPartition));
+    if (switchingZone) {
+      partition = origin.browserPartition;
+      // 1.4.1 keeps a zone switch on the verified account's original entry.
+      if (origin.loginRoute) entry = origin.loginRoute.source === 'qqgame' ? QQGAME : OFFICIAL;
+    }
+    const source = isQQGameHall(entry) ? 'qqgame' : 'website';
     if (!partition && mode === undefined) {
       if (!this.choices.has(owner)) this.choices.set(owner, new Map());
       this.choices.get(owner).set(tabId, requestSerial);
@@ -67,41 +80,129 @@ class OfficialSessions {
       partition = (remembered ? 'persist:official-' : 'guest-') + suffix;
     }
     let ctx = this.live.get(partition);
+    const isFirstTab = !ctx;
     if (!ctx) {
       // Arm recovery before Chromium can change the profile. A clean last close disarms it.
       if (remembered) this.accounts.queuePartition(partition);
-      ctx = { partition, remembered, fixedRole: !!card || remembered, qq, zone, serial: requestSerial,
+      ctx = { partition, remembered, switchingZone, fixedRole: !!card || remembered, qq, zone, serial: requestSerial,
         pendingCardId: card && !card.zoneId && partition !== role?.browserPartition ? card.id : null,
         uses: 0, revoked: false, resetTabs: new Set(), unverified: new Set() };
       this.live.set(partition, ctx);
     }
     if (ctx.revoked) throw new Error('该会话已清除，请重新打开账号卡');
+    if (ctx.switchingZone && !switchingZone) throw new Error('该账号正在换区，请先关闭换区标签');
     if (ctx.unverified.size) throw new Error('该角色正在重新登录，请确认角色后重试');
     let url = entry;
     // Native Chromium cookies accompany the official request for this role. Never put tokens in the URL.
-    if (partition === role?.browserPartition && zone) {
+    const route = (switchingZone ? origin : role)?.loginRoute;
+    if ((switchingZone || partition === role?.browserPartition) && /^\d{1,8}$/.test(zone) &&
+        (!route || route.source === source)) {
       const game = new URL('https://game.huoying.qq.com/main.html');
-      game.searchParams.set('sFrom', isQQGameHall(entry) ? 'qqgame' : 'website');
+      game.searchParams.set('sFrom', source);
       game.searchParams.set('sServerID', zone);
       game.searchParams.set('zone_id', zone);
       if (destination.zoneName) game.searchParams.set('sServerName', destination.zoneName);
+      if (route?.connect !== undefined) game.searchParams.set('iUseQQConnect', route.connect);
       url = game.href;
     }
-    plans.set(tabId, { ctx, url, started: false });
+    if (isFirstTab && remembered) {
+      const sourceRole = switchingZone ? origin : role;
+      if (sourceRole?.browserPartition === partition) ctx.pendingTicket = sourceRole.sessionTicket;
+    }
+    plans.set(tabId, { ctx, url, fallback: url !== entry ? entry : null, started: false });
     this.plans.set(owner, plans);
     ctx.uses++;
     return { partition, url, entry };
   }
 
+  async restoreTicket(owner, tabId) {
+    const plan = this.plans.get(owner)?.get(tabId);
+    if (!plan || plan.ctx.revoked || this.pendingUnlinks.has(plan.ctx.partition)) return false;
+    const { ctx } = plan;
+    if (ctx.pendingTicket && !ctx.restoring) {
+      const ticket = ctx.pendingTicket;
+      ctx.pendingTicket = null;
+      // Hold the partition until all writes settle. Closing one of several
+      // waiting tabs must neither cancel the others nor let them enter early.
+      ctx.uses++;
+      ctx.restoring = Promise.resolve().then(async () => {
+        const alive = () => ctx.uses > 1 && !ctx.revoked && !ctx.unverified.size &&
+          this.live.get(ctx.partition) === ctx && !this.pendingUnlinks.has(ctx.partition);
+        if (!alive()) return false;
+        return applySessionTicket(this.fromPartition(ctx.partition), ticket, ctx.qq, Date.now() / 1000, alive);
+      }).catch(() => {
+        this.log('恢复已保存的会话票据失败');
+        return false;
+      }).finally(() => {
+        ctx.restoring = null;
+        return this.release(ctx);
+      });
+    }
+    if (!ctx.restoring) return false;
+    const restored = await ctx.restoring;
+    return restored && !ctx.revoked && this.plans.get(owner)?.get(tabId) === plan;
+  }
+
+  async captureTicket(ctx, ses, qq) {
+    qq = normalizeUin(qq);
+    if (!qq || !ctx || !ctx.remembered || ctx.switchingZone || ctx.revoked || ctx.unverified.size || !ses?.cookies?.get) return false;
+    if (this.live.get(ctx.partition) !== ctx || this.pendingUnlinks.has(ctx.partition)) return false;
+    try {
+      const cookies = await ses.cookies.get({});
+      if (ctx.revoked || ctx.unverified.size || ctx.qq !== qq || this.live.get(ctx.partition) !== ctx ||
+          this.pendingUnlinks.has(ctx.partition)) return false;
+      const ticket = captureSessionTicket(qq, cookies);
+      if (!ticket) return false;
+      return this.accounts.saveSessionTicket(qq, ctx.zone, ctx.partition, ticket);
+    } catch (_) {
+      this.log('保存会话登录票据失败');
+      return false;
+    }
+  }
+
+  async clearStaleTicket(ctx, ses) {
+    if (ctx?.remembered && !ctx.switchingZone && ctx.qq && ctx.zone) {
+      try { this.accounts.saveSessionTicket(ctx.qq, ctx.zone, ctx.partition, null); }
+      catch (_) { this.log('清理失效会话票据失败'); }
+    }
+    if (!ses?.cookies?.get || !ses?.cookies?.remove) return;
+    try {
+      for (const cookie of await ses.cookies.get({})) {
+        const host = String(cookie.domain || '').replace(/^\./, '');
+        if (!/^(?:game\.)?huoying\.qq\.com$/i.test(host)) continue;
+        if (!['skey', 'p_skey', 'access_token', 'openid', 'openkey', 'pfkey'].includes(cookie.name)) continue;
+        const cookiePath = typeof cookie.path === 'string' && cookie.path.startsWith('/') ? cookie.path : '/';
+        await ses.cookies.remove((cookie.secure ? 'https://' : 'http://') + host + cookiePath, cookie.name);
+      }
+    } catch (_) { /* Fallback navigation proceeds even if stale cookie removal fails. */ }
+  }
+
+  disarmForQuit() {
+    const clean = [];
+    for (const ctx of this.live.values()) {
+      if (ctx.remembered && !ctx.revoked && !ctx.unverified.size && !this.pendingUnlinks.has(ctx.partition) &&
+          this.accounts.items.some(card => card.browserPartition === ctx.partition)) {
+        clean.push(ctx.partition);
+      }
+    }
+    if (!clean.length) return;
+    try {
+      this.accounts.acknowledgeClears(clean);
+    } catch (_) {
+      this.log('退出前保存浏览器会话状态失败');
+    }
+  }
+
   authorize(owner, partition, url) {
     const plan = [...(this.plans.get(owner)?.values() || [])].find(p =>
-      !p.started && !p.ctx.revoked && !p.ctx.unverified.size && p.ctx.partition === partition && p.url === url);
+      !p.started && !p.ctx.pendingTicket && !p.ctx.restoring &&
+      !p.ctx.revoked && !p.ctx.unverified.size && p.ctx.partition === partition && p.url === url);
     if (!plan) return false;
     plan.started = true;
     return true;
   }
 
-  attach(owner, ses, resetRole) {
+  attach(owner, ses, resetRole, onDirect) {
     const plans = this.plans.get(owner);
     if (!plans) return null;
     for (const [tabId, plan] of plans) {
@@ -110,6 +211,7 @@ class OfficialSessions {
         if (!plans.size) this.plans.delete(owner);
         if (plan.ctx.revoked || plan.ctx.unverified.size) { this.release(plan.ctx); return null; }
         if (resetRole) plan.ctx.resetTabs.add(resetRole);
+        if (plan.fallback && onDirect) onDirect(plan.fallback);
         return plan.ctx;
       }
     }
@@ -148,7 +250,7 @@ class OfficialSessions {
     }
   }
 
-  confirm(ctx, qq, zone, name, onMatched, guest) {
+  confirm(ctx, qq, zone, name, onMatched, guest, route) {
     if (!ctx || ctx.revoked) return false;
     const owner = this.accounts.findZone(qq, zone);
     const mismatch = ctx.fixedRole && ((ctx.qq && ctx.qq !== qq) || (ctx.zone && ctx.zone !== zone));
@@ -163,9 +265,9 @@ class OfficialSessions {
     // The provider has already confirmed this role. A failed disk write can be retried
     // without delaying its in-memory features or marking an uncommitted profile as remembered.
     if (onMatched) onMatched();
-    const canLink = ctx.remembered && (!owner?.browserPartition || owner.browserPartition === ctx.partition ||
+    const canLink = ctx.remembered && !ctx.switchingZone && (!owner?.browserPartition || owner.browserPartition === ctx.partition ||
       this.pendingUnlinks.has(owner.browserPartition));
-    const updated = this.accounts.recordRole(qq, zone, name, canLink ? ctx.partition : undefined);
+    const updated = this.accounts.recordRole(qq, zone, name, canLink ? ctx.partition : undefined, route);
     ctx.pendingCardId = null;
     if (updated) this.changed();
     return true;

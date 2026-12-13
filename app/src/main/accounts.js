@@ -1,7 +1,7 @@
 'use strict';
 const weeklyPower = require('../shared/weekly-power');
 const crypto = require('crypto');
-const { normalizeUin } = require('./credentials');
+const { normalizeUin, loginRoute, validSessionTicket } = require('./credentials');
 const { NATIVE_SESSION_FORMAT, isAccountPartition, isLegacyAccountPartition, isRememberedPartition } = require('./game-partitions');
 
 const id = () => crypto.randomBytes(12).toString('hex');
@@ -59,6 +59,10 @@ class Accounts {
         const partition = hasNativeSessions ? a.browserPartition : undefined;
         if (isRememberedPartition(partition) && disk.has(partition) && !pending.has(partition) && !claimed.has(partition)) {
           card.browserPartition = partition;
+          const route = loginRoute(a.loginRoute?.source, a.loginRoute?.connect);
+          if (route) card.loginRoute = route;
+          const ticket = validSessionTicket(a.sessionTicket, a.qq);
+          if (ticket) card.sessionTicket = ticket;
           claimed.add(partition);
         }
         return card;
@@ -92,6 +96,8 @@ class Accounts {
 
   view(card) {
     const { browserPartition, ...metadata } = card;
+    delete metadata.loginRoute;
+    delete metadata.sessionTicket;
     return { ...metadata, qqPwd: this.passwords[passwordKey(this.passwords, card.qq)] || '', deviceRemembered: !!browserPartition };
   }
 
@@ -118,6 +124,8 @@ class Accounts {
       autoSaved: old ? old.autoSaved : false };
     if (changedIdentity) {
       delete account.browserPartition;
+      delete account.loginRoute;
+      delete account.sessionTicket;
       delete account.weeklyPower;
       delete account.lastLoginAt;
     }
@@ -233,18 +241,27 @@ class Accounts {
     }
   }
 
+  acknowledgeClears(partitions) {
+    const cleared = new Set(partitions);
+    if (this.pendingPartitions.some(p => cleared.has(p))) {
+      this.commit(this.items, this.passwords, this.groups, this.pendingPartitions.filter(p => !cleared.has(p)));
+    }
+  }
+
   clearLogin(key, zone) {
     const card = this.find(key);
     if (!card || (zone && String(zone) !== card.zoneId)) return false;
-    if (card.browserPartition) {
+    if (card.browserPartition || card.sessionTicket) {
       const { browserPartition, ...metadata } = card;
+      delete metadata.loginRoute;
+      delete metadata.sessionTicket;
       this.commit(this.items.map(c => c === card ? metadata : c), this.passwords, this.groups,
-        [...this.pendingPartitions, browserPartition]);
+        browserPartition ? [...this.pendingPartitions, browserPartition] : this.pendingPartitions);
     }
     return true;
   }
 
-  recordRole(qq, zone, zoneName, partition) {
+  recordRole(qq, zone, zoneName, partition, route) {
     qq = normalizeUin(qq);
     if (!qq || !/^\d{1,8}$/.test(zone)) throw new Error('登录身份或区服无效');
     const old = this.findZone(qq, zone) || this.items.find(a => normalizeUin(a.qq) === qq && !a.zoneId);
@@ -254,10 +271,36 @@ class Accounts {
     if (isRememberedPartition(partition) &&
         !this.items.some(a => a !== old && a.browserPartition === partition)) {
       if (old?.browserPartition && old.browserPartition !== partition) pending = [...pending, old.browserPartition];
+      if (old?.browserPartition !== partition) {
+        delete card.loginRoute;
+        delete card.sessionTicket;
+      }
       card.browserPartition = partition;
+      const verified = loginRoute(route?.source, route?.connect);
+      if (verified) card.loginRoute = verified;
     }
     if (old && JSON.stringify(old) === JSON.stringify(card)) return false;
     this.commit(old ? this.items.map(a => a === old ? card : a) : [...this.items, card], this.passwords, this.groups, pending);
+    return true;
+  }
+
+  saveSessionTicket(qq, zone, partition, ticket) {
+    qq = normalizeUin(qq);
+    zone = String(zone || '');
+    if (!qq || !/^\d{1,8}$/.test(zone) || !isRememberedPartition(partition)) return false;
+    const card = this.findZone(qq, zone);
+    if (!card || card.browserPartition !== partition) return false;
+    const next = { ...card };
+    if (ticket === null) {
+      if (!next.sessionTicket) return false;
+      delete next.sessionTicket;
+    } else {
+      const verified = validSessionTicket(ticket, qq);
+      if (!verified) return false;
+      if (JSON.stringify(next.sessionTicket) === JSON.stringify(verified)) return false;
+      next.sessionTicket = verified;
+    }
+    this.commit(this.items.map(a => a === card ? next : a));
     return true;
   }
 }

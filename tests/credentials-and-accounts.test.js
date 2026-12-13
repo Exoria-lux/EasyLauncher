@@ -1113,7 +1113,7 @@ test('clearStaleTicket drops rejected huoying tokens on fallback while keeping h
   const second = f.open('remember', f.accounts.find('b'));
   const unverifiedGuest = {};
   second.ctx.unverified.add(unverifiedGuest);
-  assert.deepEqual(f.vault.read().pendingPartitions, [first.plan.partition, second.plan.partition]);
+  assert.deepEqual(f.vault.read().pendingPartitions, [second.plan.partition]);
 
   f.sessions.disarmForQuit();
   assert.deepEqual(f.vault.read().pendingPartitions, [second.plan.partition]);
@@ -1277,4 +1277,185 @@ test('legacy skey deadline survives loading without making a session cookie pers
   const jar = cookieJar();
   assert.ok(await applySessionTicket({cookies:jar}, loaded, qq, 20));
   assert.deepEqual(jar.items.map(c => c.name), ['openid', 'access_token']);
+});
+
+test('process loss after official confirmation keeps the remembered role, route and valid ticket', async () => {
+  const f = fixture([card]);
+  const first = f.open('remember', f.accounts.find(card.id));
+  const {partition} = first.plan;
+  const route = {source:'website',connect:'1'};
+  assert.ok(f.sessions.confirm(first.ctx,qq,'1','一区',null,{},route));
+  const ses = f.fromPartition(partition);
+  ses.cookies = cookieJar([{domain:'.huoying.qq.com',name:'skey',value:'SYNTHETIC_SESSION'}]);
+  assert.ok(await f.sessions.captureTicket(first.ctx,ses,qq));
+  // No release or before-quit hook runs on a crash.
+  const restart = fixture(f.vault.read(),[partition]);
+  await restart.sessions.drain();
+  assert.deepEqual(restart.erased,[]);
+  const role = restart.accounts.find(card.id);
+  assert.equal(role.browserPartition,partition);
+  assert.deepEqual(role.loginRoute,route);
+  const owner = {};
+  const plan = restart.sessions.prepare(owner,'tab-8-1',role,role,undefined,OFFICIAL);
+  assert.equal(plan.partition,partition);
+  const jar = cookieJar();
+  restart.fromPartition(partition).cookies = jar;
+  assert.ok(await restart.sessions.restoreTicket(owner,'tab-8-1'));
+  assert.deepEqual(jar.items.map(c => c.name),['skey']);
+  assert.ok(restart.sessions.confirm(restart.sessions.live.get(partition),qq,'1','一区'));
+  assert.equal(fixture(restart.vault.read(),[partition]).accounts.pick(card.id).deviceRemembered,true);
+});
+
+test('returning to login after confirmation guards the shared profile until the same guest confirms', async () => {
+  const f = fixture([card]), guest = {}, peer = {};
+  const tab = f.open('remember',f.accounts.find(card.id));
+  const {partition} = tab.plan;
+  assert.ok(f.sessions.confirm(tab.ctx,qq,'1','一区',null,guest));
+  assert.deepEqual(f.vault.read().pendingPartitions,[]);
+  f.sessions.markUnverified(tab.ctx,guest);
+  assert.ok(f.sessions.confirm(tab.ctx,qq,'1','一区',null,peer));
+  assert.equal(f.accounts.pick(card.id).loginNeedsReview,true);
+  const crashed = fixture(f.vault.read(),[partition]);
+  await crashed.sessions.drain();
+  assert.deepEqual(crashed.erased,[]);
+  assert.equal(crashed.accounts.pick(card.id).deviceRemembered,false);
+  assert.equal(crashed.accounts.pick(card.id).loginNeedsReview,true);
+  const role = crashed.accounts.find(card.id);
+  assert.deepEqual(crashed.sessions.prepare({},'tab-8-2',role,role,undefined,OFFICIAL),{chooseLogin:true});
+  crashed.sessions.forget(role,false);
+  await crashed.sessions.drain();
+  assert.deepEqual(crashed.erased,[partition]);
+  assert.equal(crashed.accounts.pick(card.id).loginNeedsReview,undefined);
+  assert.ok(f.sessions.confirm(tab.ctx,qq,'1','一区',null,guest));
+  assert.equal(fixture(f.vault.read(),[partition]).accounts.pick(card.id).deviceRemembered,true);
+});
+
+test('a failed guard write stops a new login and prevents reuse of the active context', () => {
+  const f = fixture([card]);
+  const tab = f.open('remember',f.accounts.find(card.id));
+  assert.ok(f.sessions.confirm(tab.ctx,qq,'1','一区'));
+  f.vault.write = () => { throw Error('disk full'); };
+  assert.equal(f.sessions.markUnverified(tab.ctx,{}),false);
+  assert.ok(tab.ctx.revoked);
+  assert.equal(f.sessions.confirm(tab.ctx,qq,'1','一区'),false);
+  clearTimeout(f.sessions.retry);
+});
+
+test('unverified login is held without exposing its partition and can be replaced by a fresh verified session', async () => {
+  const f = fixture([card]), guest = {};
+  const tab = f.open('remember',f.accounts.find(card.id));
+  const {partition} = tab.plan;
+  f.sessions.confirm(tab.ctx,qq,'1','一区',null,guest);
+  assert.ok(f.sessions.markUnverified(tab.ctx,guest));
+  await f.sessions.release(tab.ctx,undefined,guest);
+  assert.deepEqual(f.erased,[]);
+  const metadata = JSON.stringify([f.accounts.all(),require('../app/src/main/vault').migrationBackup(f.vault.read())]);
+  assert.ok(!metadata.includes(partition));
+  assert.equal(f.accounts.pick(card.id).loginNeedsReview,true);
+  const fresh = f.open('remember',f.accounts.find(card.id));
+  assert.notEqual(fresh.plan.partition,partition);
+  assert.ok(f.sessions.confirm(fresh.ctx,qq,'1','一区'));
+  await f.sessions.drain();
+  assert.deepEqual(f.erased,[partition]);
+  assert.equal(f.accounts.find(card.id).browserPartition,fresh.plan.partition);
+  assert.equal(f.accounts.pick(card.id).loginNeedsReview,undefined);
+});
+
+test('a confirmed mismatch still removes the held login immediately', async () => {
+  const f = fixture([card]), guest = {};
+  const tab = f.open('remember',f.accounts.find(card.id));
+  f.sessions.confirm(tab.ctx,qq,'1','一区',null,guest);
+  assert.ok(f.sessions.markUnverified(tab.ctx,guest));
+  assert.equal(f.sessions.confirm(tab.ctx,'999999999','1','一区',null,guest),false);
+  assert.equal(f.accounts.pick(card.id).loginNeedsReview,undefined);
+  await f.sessions.release(tab.ctx,undefined,guest);
+  assert.deepEqual(f.erased,[tab.plan.partition]);
+});
+
+test('a guarded direct reopen interrupted before confirmation never replays the old profile automatically', async () => {
+  const f = fixture([card]);
+  const tab = f.open('remember',f.accounts.find(card.id));
+  const {partition} = tab.plan;
+  f.sessions.confirm(tab.ctx,qq,'1','一区');
+  const ses = f.fromPartition(partition);
+  ses.cookies = cookieJar([{domain:'.huoying.qq.com',name:'skey',value:'SYNTHETIC_TICKET'}]);
+  assert.ok(await f.sessions.captureTicket(tab.ctx,ses,qq));
+  await f.sessions.release(tab.ctx);
+  const role = f.accounts.find(card.id);
+  f.sessions.prepare({},'tab-8-3',role,role,undefined,OFFICIAL);
+  const crashed = fixture(f.vault.read(),[partition]);
+  await crashed.sessions.drain();
+  assert.deepEqual(crashed.erased,[]);
+  assert.equal(crashed.accounts.pick(card.id).loginNeedsReview,true);
+  assert.equal(crashed.accounts.pick(card.id).deviceRemembered,false);
+  crashed.sessions.forget(crashed.accounts.find(card.id),true);
+  await crashed.sessions.drain();
+  assert.deepEqual(crashed.erased,[partition]);
+});
+
+test('unconfirmed login on a known card keeps only an isolated browser profile until manually cleared', async () => {
+  const f = fixture([card]), guest = {};
+  const tab = f.open('remember',f.accounts.find(card.id));
+  assert.ok(f.sessions.markUnverified(tab.ctx,guest));
+  await f.sessions.release(tab.ctx,undefined,guest);
+  const restarted = fixture(f.vault.read(),[tab.plan.partition]);
+  assert.equal(restarted.accounts.pick(card.id).loginNeedsReview,true);
+  assert.equal(restarted.accounts.pick(card.id).deviceRemembered,false);
+  restarted.sessions.forget(restarted.accounts.find(card.id),false);
+  await restarted.sessions.drain();
+  assert.deepEqual(restarted.erased,[tab.plan.partition]);
+});
+
+test('a rejected ticket is discarded while held and cannot return on role confirmation', async () => {
+  const f = fixture([card]), guest = {};
+  const tab = f.open('remember',f.accounts.find(card.id));
+  const ses = f.fromPartition(tab.plan.partition);
+  f.sessions.confirm(tab.ctx,qq,'1','一区',null,guest);
+  ses.cookies = cookieJar([{domain:'.huoying.qq.com',name:'skey',value:'SYNTHETIC_OLD'}]);
+  assert.ok(await f.sessions.captureTicket(tab.ctx,ses,qq));
+  f.sessions.markUnverified(tab.ctx,guest);
+  assert.ok(f.accounts.find(card.id).sessionTicket);
+  assert.equal(f.accounts.pick(card.id).sessionTicket,undefined);
+  await f.sessions.clearStaleTicket(tab.ctx,ses);
+  assert.ok(f.sessions.confirm(tab.ctx,qq,'1','一区',null,guest));
+  assert.equal(f.accounts.find(card.id).sessionTicket,undefined);
+});
+
+test('reopening a confirmed card restores QQ Connect alone when the old skey expired and hall identity conflicts', async () => {
+  const { QQGAME } = require('../app/src/main/game-runtime');
+  const f = fixture([card]);
+  const first = f.open('remember', f.accounts.find(card.id));
+  const { partition } = first.plan;
+  const route = { source: 'qqgame', connect: '1' };
+  assert.ok(f.sessions.confirm(first.ctx, qq, '1', '一区', null, {}, route));
+  await f.sessions.release(first.ctx);
+
+  // Simulate an older save containing both the original login and a stale hall identity.
+  const saved = f.vault.read();
+  const domain = '.huoying.qq.com';
+  saved.accounts[0].sessionTicket = { skey: 'TEST_OLD', expiresAt: 1, cookies: [
+    { domain, name: 'skey', value: 'TEST_OLD' },
+    { domain, name: 'openid', value: 'TEST_OPEN' },
+    { domain, name: 'access_token', value: 'TEST_LIVE' },
+    { domain: '.minigame.qq.com', name: 'p_uin', value: '999999999' },
+    { domain: '.minigame.qq.com', name: 'p_skey', value: 'TEST_OTHER' }
+  ] };
+  const restarted = fixture(saved, [partition]);
+  const role = restarted.accounts.find(card.id);
+  const owner = {}, jar = cookieJar();
+  const ses = restarted.fromPartition(partition);
+  ses.cookies = jar;
+  const plan = restarted.sessions.prepare(owner, 'tab-9-1', role, role, undefined, QQGAME);
+  assert.equal(plan.partition, partition);
+  assert.equal(gameLocation(plan.url).url.searchParams.get('iUseQQConnect'), '1');
+  assert.ok(await restarted.sessions.restoreTicket(owner, 'tab-9-1'));
+  assert.deepEqual(jar.items.map(c => [c.domain, c.name]), [[domain, 'openid'], [domain, 'access_token']]);
+  assert.ok(restarted.sessions.authorize(owner, partition, plan.url));
+  const ctx = restarted.sessions.attach(owner, ses);
+  assert.ok(restarted.sessions.confirm(ctx, qq, '1', '一区', null, {}, route));
+  const after = restarted.vault.read();
+  assert.deepEqual(after.pendingPartitions, []);
+  assert.doesNotMatch(JSON.stringify(after), /TEST_OTHER|TEST_OLD/);
+  assert.equal(fixture(after, [partition]).accounts.pick(card.id).deviceRemembered, true);
+  await restarted.sessions.release(ctx);
 });

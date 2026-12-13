@@ -54,6 +54,9 @@ class OfficialSessions {
     const role = qq ? this.accounts.findZone(qq, zone) : card;
     const plans = this.plans.get(owner) || new Map();
     if (plans.has(tabId)) throw new Error('游戏标签已准备');
+    if (role?.heldPartition && this.live.has(role.heldPartition) && mode !== 'temporary') {
+      throw Error('该角色正在重新登录，请确认角色后重试');
+    }
     let partition = mode === 'temporary' ? undefined : role?.browserPartition;
     if (this.pendingUnlinks.has(partition)) partition = undefined;
     // Explicit zone switch only. Never assign the source profile to the new card,
@@ -82,7 +85,7 @@ class OfficialSessions {
     let ctx = this.live.get(partition);
     const isFirstTab = !ctx;
     if (!ctx) {
-      // Arm recovery before Chromium can change the profile. A clean last close disarms it.
+      // Guard a new or reopened profile until the official role is confirmed.
       if (remembered) this.accounts.queuePartition(partition);
       ctx = { partition, remembered, switchingZone, fixedRole: !!card || remembered, qq, zone, serial: requestSerial,
         pendingCardId: card && !card.zoneId && partition !== role?.browserPartition ? card.id : null,
@@ -242,9 +245,23 @@ class OfficialSessions {
     }
   }
 
+  markUnverified(ctx, guest) {
+    if (ctx.revoked) return false;
+    if (!ctx.remembered || ctx.unverified.has(guest)) return true;
+    ctx.unverified.add(guest);
+    try {
+      if (!ctx.switchingZone && this.accounts.holdLogin(ctx.partition, ctx.qq, ctx.zone)) this.changed();
+      return true;
+    } catch (_) {
+      this.log('无法保存待确认的登录状态，已停止登录');
+      this.invalidate(ctx);
+      return false;
+    }
+  }
+
   invalidate(ctx) {
     this.revoke(ctx);
-    if (this.accounts.items.some(a => a.browserPartition === ctx.partition)) {
+    if (this.accounts.items.some(a => a.browserPartition === ctx.partition || a.heldPartition === ctx.partition)) {
       this.pendingUnlinks.add(ctx.partition);
       this.retryUnlinks();
     }
@@ -265,7 +282,7 @@ class OfficialSessions {
     // The provider has already confirmed this role. A failed disk write can be retried
     // without delaying its in-memory features or marking an uncommitted profile as remembered.
     if (onMatched) onMatched();
-    const canLink = ctx.remembered && !ctx.switchingZone && (!owner?.browserPartition || owner.browserPartition === ctx.partition ||
+    const canLink = ctx.remembered && !ctx.switchingZone && !ctx.unverified.size && (!owner?.browserPartition || owner.browserPartition === ctx.partition ||
       this.pendingUnlinks.has(owner.browserPartition));
     const updated = this.accounts.recordRole(qq, zone, name, canLink ? ctx.partition : undefined, route);
     ctx.pendingCardId = null;
@@ -283,7 +300,7 @@ class OfficialSessions {
     this.revocations.set(key, { forgotten: version, removed: remove ? version : this.revocations.get(key)?.removed });
     for (const ctx of this.live.values()) {
       const sameRole = ctx.qq === qq && ctx.zone === card.zoneId;
-      if ((remove || ctx.remembered) && (sameRole || ctx.pendingCardId === card.id || ctx.partition === card.browserPartition)) this.revoke(ctx);
+      if ((remove || ctx.remembered) && (sameRole || ctx.pendingCardId === card.id || ctx.partition === card.browserPartition || ctx.partition === card.heldPartition)) this.revoke(ctx);
     }
     try { this.changed(); }
     finally { this.drain(); }
@@ -293,7 +310,10 @@ class OfficialSessions {
   release(ctx, resetRole, guest) {
     if (!ctx) return;
     if (resetRole) ctx.resetTabs.delete(resetRole);
-    if (ctx.unverified.delete(guest) && !ctx.revoked) this.invalidate(ctx);
+    if (ctx.unverified.delete(guest) && !ctx.revoked) {
+      if (this.accounts.items.some(card => card.heldPartition === ctx.partition)) this.revoke(ctx);
+      else this.invalidate(ctx);
+    }
     if (--ctx.uses > 0) return;
     this.live.delete(ctx.partition);
     if (!ctx.remembered) this.pendingTemporary.add(ctx.partition);
@@ -308,7 +328,7 @@ class OfficialSessions {
 
   retryUnlinks() {
     for (const partition of this.pendingUnlinks) {
-      const card = this.accounts.items.find(item => item.browserPartition === partition);
+      const card = this.accounts.items.find(item => item.browserPartition === partition || item.heldPartition === partition);
       try {
         if (card) this.accounts.clearLogin(card.id, card.zoneId);
         this.pendingUnlinks.delete(partition);

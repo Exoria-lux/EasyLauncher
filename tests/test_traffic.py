@@ -81,7 +81,7 @@ class Traffic(unittest.TestCase):
         chart = report["traffic.svg"]
         ElementTree.fromstring(chart)
         self.assertIn("尚未采集克隆和浏览数据", chart)
-        self.assertIn("12 次", chart)
+        self.assertIn(">12<", chart)
         self.assertNotIn("clones", data)
         self.assertNotIn("views", data)
         self.assertNotIn("clones.csv", report)
@@ -134,16 +134,16 @@ class Traffic(unittest.TestCase):
         root = ElementTree.fromstring(chart)
         self.assertEqual(root.attrib["viewBox"], "0 0 824 196")
         self.assertIn("1,059", chart)
-        self.assertIn("16 次", chart)
+        self.assertIn(">16<", chart)
         self.assertIn("prefers-color-scheme:dark", chart)
         ns = {"s": "http://www.w3.org/2000/svg"}
-        # Three completed observations per series; the gap breaks the line,
-        # and today's provisional count does not affect the sparkline.
-        self.assertEqual(len(root.findall(".//s:circle", ns)), 6)
+        # Two contiguous segments (days -4..-3) per series; the gap at day -2
+        # isolates day -1 as a standalone terminal point, and today's provisional
+        # count does not affect the sparkline peak (y = 86.00).
         segments = [p for p in root.findall(".//s:path", ns)
                     if p.attrib.get("stroke-width") == "2"]
         self.assertEqual(len(segments), 2)
-        self.assertTrue(any(c.attrib["cy"] == "86.00" for c in root.findall(".//s:circle", ns)))
+        self.assertTrue(any(c.attrib["cy"] == "86.00" and c.attrib["r"] == "3" for c in root.findall(".//s:circle", ns)))
 
 
 if __name__=='__main__':

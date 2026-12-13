@@ -19,27 +19,40 @@ def daily_csv(rows, metric, unique_column):
     return output.getvalue()
 
 
-def sparkline(rows, last, color):
+def sparkline(rows, last, color, grad_id):
     # Daily counts, excluding the current UTC day (which is provisional).
     days = [last - timedelta(days=n) for n in range(14, 0, -1)]
     values = [rows.get(day) for day in days]
     known = [value[0] for value in values if value is not None]
     if not known:
-        return '<text x="0" y="106" class="muted small">尚无完整日数据</text>'
+        return '<text x="0" y="108" class="muted small">尚无完整日数据</text>'
     scale = max(max(known), 1)
-    parts = []
-    previous = None
+    y_base, y_span, width = 122.0, 36.0, 220.0
+    runs, current = [], []
     for i, value in enumerate(values):
         if value is None:
-            previous = None
+            if current:
+                runs.append(current)
+                current = []
             continue
-        x = i * 224 / 13
-        y = 116 - 30 * value[0] / scale
-        if previous is not None:
-            px, py = previous
-            parts.append(f'<path d="M{px:.2f} {py:.2f} L{x:.2f} {y:.2f}" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"/>')
-        parts.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="2" fill="{color}"/>')
-        previous = (x, y)
+        x = i * width / 13.0
+        y = y_base - y_span * value[0] / scale
+        current.append((x, y))
+    if current:
+        runs.append(current)
+    parts = [f'<line x1="0" y1="{y_base:.0f}" x2="{width:.0f}" y2="{y_base:.0f}" stroke="var(--grid)" stroke-dasharray="2 3"/>']
+    for run in runs:
+        if len(run) >= 2:
+            line = " ".join(f"{'M' if idx == 0 else 'L'}{x:.2f} {y:.2f}" for idx, (x, y) in enumerate(run))
+            area = f"M{run[0][0]:.2f} {y_base:.2f} " + " ".join(f"L{x:.2f} {y:.2f}" for x, y in run) + f" L{run[-1][0]:.2f} {y_base:.2f} Z"
+            parts.append(f'<path d="{area}" fill="url(#{grad_id})" stroke="none"/>')
+            parts.append(f'<path d="{line}" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>')
+        else:
+            x, y = run[0]
+            parts.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="2.5" fill="{color}"/>')
+    lx, ly = runs[-1][-1]
+    parts.append(f'<circle cx="{lx:.2f}" cy="{ly:.2f}" r="5.5" fill="{color}" fill-opacity="0.18"/>')
+    parts.append(f'<circle cx="{lx:.2f}" cy="{ly:.2f}" r="3" fill="{color}" stroke="var(--bg)" stroke-width="1.5"/>')
     return "".join(parts)
 
 
@@ -47,36 +60,46 @@ def traffic_chart(clones, views, downloads, updated, as_of):
     cutoff = date.fromisoformat(as_of) if as_of else None
     status = f"流量数据截至 {as_of} UTC" if as_of else "尚未采集克隆和浏览数据"
     cards = []
-    for offset, title, rows, color in [(24, "Clones", clones, "var(--green)"),
-                                        (294, "Views", views, "var(--blue)")]:
+    for offset, title, rows, color, grad_id in [
+        (28, "累计克隆", clones, "var(--green)", "grad-green"),
+        (296, "累计浏览", views, "var(--blue)", "grad-blue"),
+    ]:
         total = f"{sum(count for count, _ in rows.values()):,}" if rows else "—"
-        trend = sparkline(rows, cutoff, color) if rows and cutoff else '<text x="0" y="106" class="muted small">暂无数据</text>'
+        trend = sparkline(rows, cutoff, color, grad_id) if rows and cutoff else '<text x="0" y="108" class="muted small">暂无数据</text>'
         cards.append(f'''<g transform="translate({offset},0)">
-        <text x="0" y="32" class="label muted">{title}</text>
-        <text x="0" y="73" class="number">{total}</text>
-        {trend}
-        <text x="0" y="140" class="small muted">近 14 个完整 UTC 日 · 每日次数</text>
-        </g>''')
+<circle cx="4.5" cy="27.5" r="4" fill="{color}"/>
+<text x="15" y="32" class="label muted">{title}</text>
+<text x="0" y="71" class="number">{total}</text>
+{trend}
+<text x="0" y="142" class="small muted">近 14 个完整 UTC 日 · 每日趋势</text>
+</g>''')
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="824" height="196" viewBox="0 0 824 196" role="img">
 <title>仓库累计克隆、浏览与补丁下载次数；折线为最近 14 个完整 UTC 日每日次数</title>
+<defs>
+<linearGradient id="grad-green" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--green)" stop-opacity="0.22"/><stop offset="100%" stop-color="var(--green)" stop-opacity="0"/></linearGradient>
+<linearGradient id="grad-blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--blue)" stop-opacity="0.22"/><stop offset="100%" stop-color="var(--blue)" stop-opacity="0"/></linearGradient>
+</defs>
 <style>
-svg{{--bg:#fff;--fg:#1f2328;--muted:#656d76;--border:#d0d7de;--green:#1a7f37;--blue:#0969da}}
-@media(prefers-color-scheme:dark){{svg{{--bg:#0d1117;--fg:#e6edf3;--muted:#8b949e;--border:#30363d;--green:#3fb950;--blue:#58a6ff}}}}
+svg{{--bg:#ffffff;--card:#f6f8fa;--fg:#1f2328;--muted:#656d76;--border:#d0d7de;--divider:#e5e8ec;--grid:#eaeef2;--green:#1a7f37;--blue:#0969da;--purple:#8250df}}
+@media(prefers-color-scheme:dark){{svg{{--bg:#0d1117;--card:#161b22;--fg:#e6edf3;--muted:#8b949e;--border:#30363d;--divider:#21262d;--grid:#21262d;--green:#3fb950;--blue:#58a6ff;--purple:#a371f7}}}}
 text{{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;fill:var(--fg)}}
-.label{{font-size:15px;font-weight:600}} .number{{font-size:36px;font-weight:650;font-variant-numeric:tabular-nums}}
-.muted{{fill:var(--muted)}} .small{{font-size:12px}}
+.label{{font-size:13px;font-weight:600}} .number{{font-size:32px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-0.02em}}
+.muted{{fill:var(--muted)}} .small{{font-size:11.5px}} .pill-text{{font-size:11.5px;font-weight:500;fill:var(--fg);opacity:0.85}}
 </style>
-<rect x=".5" y=".5" width="823" height="195" rx="8" fill="var(--bg)" stroke="var(--border)"/>
-<path d="M270 20V147 M540 20V147 M24 156H800" stroke="var(--border)" fill="none"/>
+<rect x=".5" y=".5" width="823" height="195" rx="10" fill="var(--bg)" stroke="var(--border)"/>
+<path d="M272 24V146 M540 24V146 M28 158H796" stroke="var(--divider)" fill="none"/>
 {"".join(cards)}
 <g transform="translate(564,0)">
-<text x="0" y="32" class="label muted">Downloads</text>
-<text x="0" y="73" class="number">{downloads:,} 次</text>
-<text x="0" y="106" class="small muted">累计补丁附件下载</text>
-<text x="0" y="140" class="small muted">包含重复下载</text>
+<circle cx="4.5" cy="27.5" r="4" fill="var(--purple)"/>
+<text x="15" y="32" class="label muted">补丁下载</text>
+<text x="0" y="71" class="number">{downloads:,}</text>
+<rect x="0" y="92" width="138" height="26" rx="13" fill="var(--card)" stroke="var(--divider)"/>
+<path d="M16 100v7m0 0-3-3m3 3 3-3M12 110h8" fill="none" stroke="var(--purple)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="29" y="109" class="pill-text">Release 补丁累计</text>
+<text x="0" y="142" class="small muted">按补丁附件累计 · 含重复下载</text>
 </g>
-<text x="24" y="179" class="small muted">{status}</text>
-<text x="800" y="179" text-anchor="end" class="small muted">报告更新 {updated} UTC</text>
+<text x="28" y="180" class="small muted">{status}</text>
+<text x="796" y="180" text-anchor="end" class="small muted">报告更新 {updated} UTC</text>
 </svg>
 '''
 

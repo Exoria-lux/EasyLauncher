@@ -383,7 +383,8 @@ function start({ app, paths, settings, resource }) {
       replayController.battleReplays=new (require('./battle-replay-capture').BattleReplayCapture)(replayController,replayStore,()=>settings.get('battleReplayCapture'),log);
       guest.once('destroyed', () => qualityControllers.delete(guest));
       guest.once('destroyed', () => {activities.release(replayController);visibilityControllers.delete(guest);});
-      if (loginContext.remembered && !loginContext.switchingZone && guest.session?.cookies?.on) {
+      const cookieEvents = loginContext.remembered && !loginContext.switchingZone && guest.session?.cookies;
+      if (cookieEvents?.on) {
         const onCookieChanged = (_event, cookie) => {
           if (!roleActive || loginContext.revoked || loginContext.unverified.size || !loginContext.qq) return;
           if (!cookie || !/(^|\.)qq\.com$/i.test(String(cookie.domain || '').replace(/^\./, ''))) return;
@@ -396,8 +397,7 @@ function start({ app, paths, settings, resource }) {
           }, 1500);
           ticketRefreshTimer.unref?.();
         };
-        guest.session.cookies.on('changed', onCookieChanged);
-        guest.once('destroyed', () => guest.session?.cookies?.removeListener?.('changed', onCookieChanged));
+        require('./guest-listeners').listenUntilDestroyed(guest, cookieEvents, 'changed', onCookieChanged);
       }
       attachLoginMemory(guest, (qq, zone, name, matched, route) => officialSessions.confirm(loginContext, qq, zone, name, matched, guest, route), log, {
         confirmLogin: () => { const controller = visibilityControllers.get(guest); return !!controller && !loginContext.revoked && controller.hasPlayerModel(); },

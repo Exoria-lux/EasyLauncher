@@ -818,3 +818,82 @@ test('deleting a zoneless source preserves a remembered destination session', as
   assert.equal(ctx.revoked,false);
   await f.sessions.release(ctx);
 });
+
+test('confirmed official routing flags survive restart without URLs and clear with the profile', async () => {
+  const { QQGAME } = require('../app/src/main/game-runtime');
+  const f = fixture(), a = f.open('remember');
+  const guest = new EventEmitter();
+  guest.isDestroyed = () => false;
+  guest.session = { cookies: { get: async () => [{name:'uin', domain:'.qq.com', value:qq}] } };
+  const saved = new Promise((resolve, reject) => {
+    attachLoginMemory(guest, (id, zone, name, matched, route) =>
+      f.sessions.confirm(a.ctx, id, zone, name, matched, guest, route), reject,
+    {confirmLogin:()=>true, delay:0, onLoginSaved:resolve});
+  });
+  guest.emit('did-navigate', {}, 'https://game.huoying.qq.com/main.html?sFrom=qqgame&iUseQQConnect=0&sServerID=1&extra=TEST_PRIVATE');
+  await saved;
+  await f.sessions.release(a.ctx);
+  assert.doesNotMatch(JSON.stringify(f.vault.read()),/TEST_PRIVATE|main\.html/);
+  const next = fixture(f.vault.read(), [a.plan.partition]), owner = {};
+  const role = next.accounts.findZone(qq,'1');
+  const plan = next.sessions.prepare(owner,'tab-1-1',role,role,undefined,QQGAME);
+  const url = new URL(plan.url);
+  assert.equal(url.searchParams.get('iUseQQConnect'),'0');
+  assert.equal(url.searchParams.get('sFrom'),'qqgame');
+  assert.equal(next.sessions.prepare(owner,'tab-1-2',role,role,undefined,OFFICIAL).url,OFFICIAL);
+  next.sessions.cancel(owner);
+  next.sessions.forget(role,false);
+  assert.equal(next.accounts.find(role.id).loginRoute,undefined);
+});
+
+test('direct entry falls back once to the configured site and ignores other sites', () => {
+  const { QQGAME, loginFallback } = require('../app/src/main/game-runtime');
+  const { loginRoute } = require('../app/src/main/credentials');
+  const retry = loginFallback(QQGAME);
+  assert.equal(retry('https://game.huoying.qq.com/main.html?sServerID=1'),undefined);
+  assert.equal(retry(OFFICIAL),QQGAME);
+  assert.equal(retry(OFFICIAL),undefined);
+  assert.equal(loginFallback(OFFICIAL)('https://x.ptlogin2.qq.com/'),OFFICIAL);
+  for (const host of ['login.qq.com.example.org','qlogin.qq.com:8443','example.org']) {
+    assert.equal(loginFallback(OFFICIAL)('https://'+host+'/'),undefined);
+  }
+  assert.deepEqual(loginRoute('website','TEST_PRIVATE'),{source:'website'});
+  assert.equal(loginRoute('unknown','1'),undefined);
+});
+
+test('explicit new zone uses only an idle same-account profile and never transfers ownership', async () => {
+  const f = fixture(), owner = {}, a = f.open('remember');
+  f.sessions.confirm(a.ctx,qq,'1','one');
+  const source = f.accounts.findZone(qq,'1'), target = {zoneId:'2'};
+  const prepare = (id,mode) => f.sessions.prepare(owner,'tab-1-'+id,source,target,mode,OFFICIAL);
+  assert.ok(prepare(1).chooseLogin);
+  f.sessions.cancel(owner);
+  await f.sessions.release(a.ctx);
+  assert.notEqual(prepare(2,'temporary').partition,a.plan.partition);
+  f.sessions.cancel(owner);
+  const plan = prepare(3);
+  assert.equal(plan.partition,a.plan.partition);
+  assert.equal(gameLocation(plan.url).zone,'2');
+  assert.ok(f.sessions.authorize(owner,plan.partition,plan.url));
+  const ctx = f.sessions.attach(owner,f.fromPartition(plan.partition));
+  assert.ok(f.sessions.confirm(ctx,qq,'2','two'));
+  assert.equal(f.accounts.findZone(qq,'2').browserPartition,undefined);
+  assert.throws(()=>f.open(undefined,source),/换区/);
+  assert.deepEqual(f.sessions.cardForWindow(source,[]).reusableGuests,[]);
+  await f.sessions.release(ctx);
+  assert.equal(f.open(undefined,source).plan.partition,a.plan.partition);
+});
+
+test('wrong QQ during new zone login invalidates the borrowed session', async () => {
+  const f = fixture(), owner = {}, a = f.open('remember');
+  f.sessions.confirm(a.ctx,qq,'1','one');
+  await f.sessions.release(a.ctx);
+  const role = f.accounts.findZone(qq,'1');
+  const plan = f.sessions.prepare(owner,'tab-1-1',role,{zoneId:'2'},undefined,OFFICIAL);
+  assert.ok(f.sessions.authorize(owner,plan.partition,plan.url));
+  const ctx = f.sessions.attach(owner,f.fromPartition(plan.partition));
+  assert.equal(f.sessions.confirm(ctx,'987654321','2','wrong'),false);
+  assert.equal(f.accounts.findZone(qq,'1').browserPartition,undefined);
+  await f.sessions.release(ctx);
+  assert.deepEqual(f.erased,[a.plan.partition]);
+});

@@ -19,4 +19,10 @@ function isSelection(value) {
 function isQQGameHall(value) {
   try { const u = new URL(value); return u.protocol === 'https:' && u.hostname === 'minigame.qq.com' && !u.port && !u.username && !u.password && u.pathname === '/plat/social_hall/app_frame/' && u.searchParams.get('appid') === '10190'; } catch (_) { return false; }
 }
-module.exports = { normalizeUin, gameLocation, isSelection, isQQGameHall };
+// Keep only routing flags, never the navigation URL or other query parameters.
+function loginRoute(source, connect) {
+  if (source !== 'qqgame' && source !== 'website') return undefined;
+  return connect === '0' || connect === '1' ? { source, connect } : { source };
+}
+
+module.exports = { loginRoute, normalizeUin, gameLocation, isSelection, isQQGameHall };

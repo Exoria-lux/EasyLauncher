@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { setFlashLocale } = require('./wine-compat');
-const { normalizeUin, gameLocation } = require('./credentials');
+const { normalizeUin, gameLocation, loginRoute } = require('./credentials');
 const OFFICIAL = 'https://huoying.qq.com/';
 const QQGAME = 'https://minigame.qq.com/plat/social_hall/app_frame/?appid=10190';
 function isGameUrl(value) {
@@ -27,6 +27,22 @@ function configureRuntime(app, settings, resource) {
   else if (settings.get('forceGpu')) app.commandLine.appendSwitch('ignore-gpu-blacklist');
   app.userAgentFallback = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/87.0.4280.141 Safari/537.36';
 }
+// Only the initial direct navigation may fall back. Do not replay a failed
+// login, reload a running game or interrupt an embedded login challenge.
+function loginFallback(entry) {
+  let active = entry === OFFICIAL || entry === QQGAME;
+  return value => {
+    if (!active) return;
+    if (gameLocation(value)) return;
+    active = false;
+    let u;
+    try { u = new URL(value); } catch { return; }
+    if (u.protocol !== 'https:' || u.port || u.username || u.password) return;
+    if (/^(?:(?:[a-z0-9-]+\.)*ptlogin2|login|qlogin)\.qq\.com$/i.test(u.hostname) ||
+        (entry === QQGAME && u.origin === 'https://huoying.qq.com' && u.pathname === '/')) return entry;
+  };
+}
+
 function attachLoginMemory(guest, confirmRole, log, options = {}) {
   let timer, generation = 0, current = '', last = '', notified = '', stopped = false;
   let gameFrame = '';
@@ -57,7 +73,8 @@ function attachLoginMemory(guest, confirmRole, log, options = {}) {
         if (options.onAuthenticated) options.onAuthenticated(qq, zoneId);
         notified = role;
       };
-      if (!confirmRole(qq, zoneId, u.searchParams.get('sServerName'), matched)) {
+      const route = loginRoute(u.searchParams.get('sFrom'), u.searchParams.get('iUseQQConnect'));
+      if (!confirmRole(qq, zoneId, u.searchParams.get('sServerName'), matched, route)) {
         notified = '';
         if (options.onRoleReset) options.onRoleReset();
         last = url;
@@ -99,4 +116,4 @@ function attachLoginMemory(guest, confirmRole, log, options = {}) {
   });
   guest.once('destroyed', () => { stopped = true; generation++; clearTimeout(timer); });
 }
-module.exports = { OFFICIAL, QQGAME, isGameUrl, configureRuntime, attachLoginMemory };
+module.exports = { loginFallback, OFFICIAL, QQGAME, isGameUrl, configureRuntime, attachLoginMemory };

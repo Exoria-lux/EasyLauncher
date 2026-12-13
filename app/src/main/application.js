@@ -269,7 +269,10 @@ function start({ app, paths, settings, resource }) {
         }
         if (!loginContext.revoked && !win.isDestroyed() && !guest.isDestroyed()) win.webContents.send('game-authenticated', guest.id, null, false, loginContext.unverified.has(guest));
       }
-      const loginContext = officialSessions.attach(win, guest.session, resetRole);
+      let fallback;
+      const loginContext = officialSessions.attach(win, guest.session, resetRole, entry => {
+        fallback = require('./game-runtime').loginFallback(entry);
+      });
       if (!loginContext) { guest.destroy(); return; }
       loginContexts.set(guest, loginContext);
       const set = guests.get(win); set.add(guest);
@@ -280,6 +283,11 @@ function start({ app, paths, settings, resource }) {
       guest.on('did-start-navigation', (_event, url, inPage, isMainFrame) => {
         if (isMainFrame && !inPage && loginContext.remembered) loginContext.unverified.add(guest);
         if (isMainFrame && !inPage) log(`游戏标签 ${guest.id}：开始加载 ${pageHost(url)}`);
+      });
+      guest.on('did-navigate', (_event, url) => {
+        if (!fallback || loginContext.revoked || guest.isDestroyed()) return;
+        const entry = fallback(url);
+        if (entry) guest.loadURL(entry).catch(() => log('返回官方登录入口失败'));
       });
       guest.on('did-frame-navigate', (_event, url, status, _text, isMainFrame) => {
         if (isMainFrame) log(`游戏标签 ${guest.id}：已收到网页 ${pageHost(url)}（HTTP ${status}）`);
@@ -360,7 +368,7 @@ function start({ app, paths, settings, resource }) {
       replayController.battleReplays=new (require('./battle-replay-capture').BattleReplayCapture)(replayController,replayStore,()=>settings.get('battleReplayCapture'),log);
       guest.once('destroyed', () => qualityControllers.delete(guest));
       guest.once('destroyed', () => {activities.release(replayController);visibilityControllers.delete(guest);});
-      attachLoginMemory(guest, (qq, zone, name, matched) => officialSessions.confirm(loginContext, qq, zone, name, matched, guest), log, {
+      attachLoginMemory(guest, (qq, zone, name, matched, route) => officialSessions.confirm(loginContext, qq, zone, name, matched, guest, route), log, {
         confirmLogin: () => { const controller = visibilityControllers.get(guest); return !!controller && !loginContext.revoked && controller.hasPlayerModel(); },
         onRoleReset: () => {
           if (roleActive) log(loginContext.unverified.has(guest) ?
@@ -368,6 +376,7 @@ function start({ app, paths, settings, resource }) {
           resetRole();
         },
         onAuthenticated: (qq, zoneId) => {
+          fallback = null;
           roleActive = true;
           log('角色会话：已确认角色');
           const card = accounts.findZone(qq, zoneId);
@@ -1077,7 +1086,8 @@ function start({ app, paths, settings, resource }) {
       const card = accountId ? accounts.find(accountId) : null;
       if ((accountId || target) && !card) throw new Error('账号卡不存在');
       const entry = settings.get('gameEntry') === 'qqgame' ? QQGAME : OFFICIAL;
-      return officialSessions.prepare(win, tabId, card, destination || card, mode, entry, requestSerial);
+      const loginMode = mode === undefined && settings.get('rememberOfficialLogin') ? 'remember' : mode;
+      return officialSessions.prepare(win, tabId, card, destination || card, loginMode, entry, requestSerial);
     });
     on('cancel-account-tab', (event, tabId) => officialSessions.cancel(BrowserWindow.fromWebContents(event.sender), tabId));
     handle('refresh-game', require('./session-refresh').createRefreshHandler({

@@ -130,6 +130,10 @@ wine EasyLauncher.exe
 
 ## 反馈与贡献
 
+遇到问题时，重启前打开 **数据管理 → 反馈错误**，先预览本次启动的脱敏摘要。没有 GitHub 账号或网页打不开，可以选「复制报告」，补充复现步骤后私发给维护者。也可以继续导出诊断 JSON。
+
+选「打开 GitHub」会把预览内容通过网址传给 GitHub，浏览器可能保留历史记录。请在网页补充运行环境、操作步骤和实际表现，检查后再提交。**提交后所有人都能看到。**
+
 有想加的功能或用起来不顺手的地方？欢迎[提 Issue](https://github.com/WizLiang/EasyLauncher/issues/new/choose)，说说你遇到的场景和希望的效果。反馈故障时，请附上启动器版本、Windows 或 Wine 版本和复现步骤，截图请遮住账号信息。
 
 也欢迎直接[提交 PR](https://github.com/WizLiang/EasyLauncher/pulls) 一起维护。构建和测试方法见[开发指南](docs/development.md)。

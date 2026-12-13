@@ -2,6 +2,7 @@
 const fs=require('fs');
 const path=require('path');
 const {randomBytes}=require('crypto');
+const catalog=require('../shared/daily-tasks');
 const allowed={
   flashChoice:['system','bundled'], flashRenderMode:['direct','gpu','auto'],
   speedMode:['global','tab'], gameFrameRate:[0,60], forceGpu:[true,false],
@@ -9,9 +10,11 @@ const allowed={
 };
 function diagnostics(){
   const events=[];
-  function record(type,code){
-    if(!['plugin','renderer','load'].includes(type))return;
-    events.push({type,code:Number.isSafeInteger(code)?code:null});
+  function record(type,code,task){
+    if(!['plugin','renderer','load','daily','trust','ui'].includes(type))return;
+    const event={type,code:['renderer','load'].includes(type)&&Number.isSafeInteger(code)?code:null};
+    if(type==='daily'&&catalog.get(task))event.task=task;
+    events.push(event);
     if(events.length>10)events.shift();
   }
   function report({version,wine,settings,tabs,metrics}){

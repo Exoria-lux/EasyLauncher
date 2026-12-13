@@ -58,6 +58,8 @@ class DailyQueue {
  add(message,kind='info',type=null){
   const last=this.activity[this.activity.length-1];
   if(last?.message===message && last.type===type){if(last.kind!==kind){last.kind=kind;this.revision++;}return;}
+  if(kind==='error' && type)this.recordFailure?.('daily',undefined,type);
+  else if(kind==='error' && !this.current && this.trustAfter && !this.retry)this.recordFailure?.('trust');
   this.activity.push({id:++this.serial,time:this.clock.now(),message,kind,type});if(this.activity.length>200)this.activity.shift();this.revision++;
  }
  record(type,message){if(this.active && this.current?.type===type)this.add(message,'info',type);}
@@ -167,7 +169,7 @@ class DailyQueue {
   if(!this.active || epoch!==this.epoch)return;
   this.current=this.runItems[++this.index];
   if(!this.current){
-   if(!this.didRun){
+   if(!this.didRun && (!this.trustAfter || this.retry)){
     this.active=false;this.summary=this.retry?'重试项今日已完成':'今日已全部完成';this.add('全部跳过，未进入托管','skipped');return;
    }
    if(this.trustAfter && !this.retry){

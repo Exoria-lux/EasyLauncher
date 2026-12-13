@@ -79,7 +79,7 @@ test('a stale panel cannot overwrite a plan saved in another window', async () =
   assert.equal(second.save(latest.items, true, 'old', latest.planRevision).trustAfter, true);
 });
 
-test('skip successful tasks across restarts per role and Beijing day, without starting trusteeship', async t => {
+test('skip successful tasks across restarts per role and Beijing day, respecting trusteeship', async t => {
   const fs = require('node:fs');
   const {DailyPlans} = require('../app/src/main/daily-plans');
   const dir = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'el-daily-'));
@@ -89,7 +89,9 @@ test('skip successful tasks across restarts per role and Beijing day, without st
   const work = [];
   const clock = {now:()=>now, setTimeout:fn=>work.push(fn),clearTimeout(){}};
   const survival = {start(){runs++},state:()=>({summary})};
-  const queue = new DailyQueue({survival},clock);
+  let entries=0;
+  const trusteeship={start(){entries++;},state:()=>({summary:'已进入游戏托管'})};
+  const queue = new DailyQueue({survival,trusteeship},clock);
   const role = '10001:2';
   await queue.bindProfile(new DailyPlans(file),role);
   queue.save([{type:'survival',enabled:true,options:{}}],true,undefined,undefined,true);
@@ -112,9 +114,17 @@ test('skip successful tasks across restarts per role and Beijing day, without st
   await queue.unbindProfile();
   await queue.bindProfile(store,role);
   assert.equal(queue.state().skipDone,true);
-  queue.save(queue.items,true);
   await run();
   assert.equal(queue.summary,'今日已全部完成');
+  assert.equal(entries,1);
+  queue.save(queue.items,true);
+  await run();
+  assert.equal(queue.summary,'队列已完成，已进入游戏托管');
+  assert.equal(entries,2);
+  trusteeship.start=async()=>{throw Error('托管卡不足');};
+  await run();
+  assert.equal(queue.summary,'任务已结束，进入游戏托管失败');
+  assert.match(queue.activity.at(-1).message,/托管卡不足/);
   assert.equal(runs,2);
   now+=1000;
   queue.save(queue.items,false);

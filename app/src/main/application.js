@@ -152,6 +152,7 @@ function start({ app, paths, settings, resource }) {
   const cardView = a => a || null;
   function trusted(event) { return hosts.has(BrowserWindow.fromWebContents(event.sender)); }
   function failure(event, error) {
+    diagnostic.record('ui');
     log('界面操作失败');
     if (!event.sender.isDestroyed()) event.sender.send('operation-error', error.message || '操作失败');
   }
@@ -357,6 +358,7 @@ function start({ app, paths, settings, resource }) {
         resource: { enabled: key => settings.get(key) }
       }));
       const replayController=visibilityControllers.get(guest);
+      replayController.dailyQueue.recordFailure=diagnostic.record;
       replayController.battleReplays=new (require('./battle-replay-capture').BattleReplayCapture)(replayController,replayStore,()=>settings.get('battleReplayCapture'),log);
       guest.once('destroyed', () => qualityControllers.delete(guest));
       guest.once('destroyed', () => {activities.release(replayController);visibilityControllers.delete(guest);});
@@ -543,18 +545,26 @@ function start({ app, paths, settings, resource }) {
       const rows = center.list(accounts.vault,false,warnings);
       return { rows, warning:[...warnings].join(' ') };
     });
-    handle('export-diagnostics',async event=>{
+    async function runDiagnostics(event,share){
       const win=BrowserWindow.fromWebContents(event.sender);
       if(!win || (win!==launcher && !games.has(win)) || exporting.has(win))return false;
+      if(share && (win!==launcher || event.sender!==win.webContents))return false;
       exporting.add(win);
       try{
         let metrics=[];
         try{metrics=app.getAppMetrics();}catch{ /* report unavailable memory */ }
         const tabs=[...guests.values()].reduce((sum,set)=>sum+set.size,0);
         const content=diagnostic.report({version,wine:runningInWine,settings,tabs,metrics});
+        if(share){
+          const valid=()=>launcher===win&&!win.isDestroyed()&&!event.sender.isDestroyed()&&event.sender===win.webContents;
+          const message=await require('./error-report').shareReport({dialog,shell,clipboard:require('electron').clipboard,win,valid},content);
+          return {message};
+        }
         return await notifyExport(dialog,win,content);
       }finally{exporting.delete(win);}
-    });
+    }
+    handle('export-diagnostics',event=>runDiagnostics(event,false));
+    handle('share-diagnostics',event=>runDiagnostics(event,true));
     handle('open-data', () => shell.openPath(paths.root));
     handle('open-install-directory', () => shell.openPath(path.dirname(process.execPath)));
     handle('open-latest-release', () => shell.openExternal('https://github.com/WizLiang/EasyLauncher/releases/latest'));

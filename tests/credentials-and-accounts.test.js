@@ -1420,3 +1420,42 @@ test('a rejected ticket is discarded while held and cannot return on role confir
   assert.ok(f.sessions.confirm(tab.ctx,qq,'1','一区',null,guest));
   assert.equal(f.accounts.find(card.id).sessionTicket,undefined);
 });
+
+test('reopening a confirmed card restores QQ Connect alone when the old skey expired and hall identity conflicts', async () => {
+  const { QQGAME } = require('../app/src/main/game-runtime');
+  const f = fixture([card]);
+  const first = f.open('remember', f.accounts.find(card.id));
+  const { partition } = first.plan;
+  const route = { source: 'qqgame', connect: '1' };
+  assert.ok(f.sessions.confirm(first.ctx, qq, '1', '一区', null, {}, route));
+  await f.sessions.release(first.ctx);
+
+  // Simulate an older save containing both the original login and a stale hall identity.
+  const saved = f.vault.read();
+  const domain = '.huoying.qq.com';
+  saved.accounts[0].sessionTicket = { skey: 'TEST_OLD', expiresAt: 1, cookies: [
+    { domain, name: 'skey', value: 'TEST_OLD' },
+    { domain, name: 'openid', value: 'TEST_OPEN' },
+    { domain, name: 'access_token', value: 'TEST_LIVE' },
+    { domain: '.minigame.qq.com', name: 'p_uin', value: '999999999' },
+    { domain: '.minigame.qq.com', name: 'p_skey', value: 'TEST_OTHER' }
+  ] };
+  const restarted = fixture(saved, [partition]);
+  const role = restarted.accounts.find(card.id);
+  const owner = {}, jar = cookieJar();
+  const ses = restarted.fromPartition(partition);
+  ses.cookies = jar;
+  const plan = restarted.sessions.prepare(owner, 'tab-9-1', role, role, undefined, QQGAME);
+  assert.equal(plan.partition, partition);
+  assert.equal(gameLocation(plan.url).url.searchParams.get('iUseQQConnect'), '1');
+  assert.ok(await restarted.sessions.restoreTicket(owner, 'tab-9-1'));
+  assert.deepEqual(jar.items.map(c => [c.domain, c.name]), [[domain, 'openid'], [domain, 'access_token']]);
+  assert.ok(restarted.sessions.authorize(owner, partition, plan.url));
+  const ctx = restarted.sessions.attach(owner, ses);
+  assert.ok(restarted.sessions.confirm(ctx, qq, '1', '一区', null, {}, route));
+  const after = restarted.vault.read();
+  assert.deepEqual(after.pendingPartitions, []);
+  assert.doesNotMatch(JSON.stringify(after), /TEST_OTHER|TEST_OLD/);
+  assert.equal(fixture(after, [partition]).accounts.pick(card.id).deviceRemembered, true);
+  await restarted.sessions.release(ctx);
+});

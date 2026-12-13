@@ -29,7 +29,7 @@ function fixture(mode='both',history) {
   }
   return {events,c,g,step,logs,toasts};
 }
-test('Beijing 19–23 only, role preferences opt in independently of existing reminders',()=>{
+test('Beijing 19–23 only, legacy reminder settings never enable auto-entry',()=>{
   assert.equal(windowAt(start-1).active,false);
   assert.equal(windowAt(start).active,true);
   assert.equal(windowAt(start+14400000).active,false);
@@ -168,4 +168,46 @@ test('bridge compiled for AVM2 contains the narrow callback and game commands',(
   assert.equal(abc.readUInt16LE(2),46);
   for(const name of ['easyGvg','RequestGvgInfoCommand','OpenGvgPanelCommand','RequestMixGvgEnterCommand'])
     assert.ok(abc.includes(name));
+});
+
+test('boss activity blocks GVG and invalidates pending eligibility',async()=>{
+  const {step,g,events}=fixture();
+  let busy=true;
+  g.bossBusy=()=>busy;
+  await step();
+  assert.match(g.message,/暂停忍战/);
+  busy=false;
+  await step('pending');
+  await step(()=>{busy=true;return 'ready:2:11';});
+  busy=false;
+  await step('pending');
+  await step('ready:2:11','sent');
+  assert.deepEqual(events.map(e=>e.action),['query','poll','query','poll','enter']);
+});
+
+test('saving GVG and capture together preserves reservations and separates callbacks',t=>{
+  const dir=require('fs').mkdtempSync(require('path').join(require('os').tmpdir(),'gvg-'));
+  t.after(()=>require('fs').rmSync(dir,{recursive:true,force:true}));
+  const file=require('path').join(dir,'activities.json');
+  const a=new Activities(file,()=>false);
+  const c={fairyActivity:{stop(){}},hasAuthenticatedPlayer:()=>true,updateFairyActivity(){}};
+  const notices=[];
+  a.bind(c,'one',()=>assert.fail('unexpected capture'),value=>notices.push(value));
+  t.after(()=>a.release(c));
+  const state=a.state(c);
+  Object.assign(state.value,{beastCapture:true,beastMode:'manual',captureDays:[4],captureTime:'20:05',autoCross:true});
+  a.state(c,state);
+  const binding=a.bindings.get(c);
+  a.reserveCapture(binding,false);
+  const saved=new Activities(file,()=>false).read('one');
+  assert.equal(saved.autoCross,true);
+  assert.equal(saved.autoWar,false);
+  assert.deepEqual(saved.captureDays,[4]);
+  assert.equal(saved.captureTime,'20:05');
+  const gvg=binding.gvg;
+  gvg.finish({kind:'cross',round:2},'full');
+  assert.match(notices[0].message,/跨服忍战.*手动鼓舞/);
+  a.release(c);
+  assert.equal(notices[1],null);
+  assert.equal(gvg.stopped,true);
 });

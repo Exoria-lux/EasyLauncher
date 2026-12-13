@@ -381,9 +381,12 @@ function start({ app, paths, settings, resource }) {
               try { controller.bindMerchantPreference(qq, zoneId, merchantPotions.get(key), enabled => merchantPotions.set(key, enabled)); }
               catch (_) { log('商人体力药水：读取角色勾选状态失败'); }
             }
-            activities.bind(controller,qq+':'+zoneId,label=>{
-              if(!guest.isDestroyed()&&!win.isDestroyed())win.webContents.send('activity-reminder',guest.id,label);
-            });
+            activities.bind(controller,qq+':'+zoneId,token=>{
+              if(guest.isDestroyed()||activeGuest()!==guest.id||visibleGuests.get(win)!==guest.id)return;
+              return runActivity(win,guest.id,{kind:'beast',action:'auto',token},true);
+            },notice=>{
+              if(!guest.isDestroyed()&&!win.isDestroyed())win.webContents.send('gvg-status',guest.id,notice?.message);
+            },()=>rounds.jobs.has(guest));
             controller.confirmLogin();
             stopPower?.();
             stopPower = power.bind({
@@ -461,6 +464,55 @@ function start({ app, paths, settings, resource }) {
     });
     win.loadFile(renderer('game.html'));
     return win;
+  }
+  async function runActivity(win,id,options,scheduled=false){
+      if(!games.has(win))throw Error('请在游戏窗口操作');
+      const guest=[...(guests.get(win)||[])].find(item=>item.id===id&&!item.isDestroyed());
+      if(!guest)throw Error('请先选择游戏标签');
+      if(options.action==='stop'){rounds.cancel(guest);return;}
+      if(options.action!=='auto'&&!settings.get('operationRecording'))throw Error('请先在辅助功能开启鼠标记忆');
+      const controller=visibilityControllers.get(guest);
+      const binding=activities.bindings.get(controller);
+      const {action,kind,token}=options;
+      if(!binding||binding.token!==token)throw Error('请重新打开当前角色的活动页');
+      if(binding.gvg?.attempt||binding.gvg?.request){
+        if(scheduled)return;
+        throw Error('正在检查忍战或确认进场，请稍后再试');
+      }
+      if(scheduled&&(!activities.canCapture(binding,Date.now())||rounds.jobs.has(guest)))return;
+      const service=getRecorder();
+      const valid=()=>recorder===service && !guest.isDestroyed() && !win.isDestroyed() &&
+        activeGuest()===id && visibleGuests.get(win)===id && visibilityControllers.get(guest)===controller &&
+        activities.bindings.get(controller)===binding && binding.token===token && controller.hasAuthenticatedPlayer() &&
+        !controller.dailyQueue.active && !controller.dailyQueue.stopping && !controller.trusteeship?.active &&
+        (!scheduled||!activities.busy(controller,Date.now())) &&
+        require('./ninja-awakening').officialGuest(guest);
+      if(scheduled){
+        if(!valid()||service.state(guest).mode!=='idle')return;
+        const check=()=>{if(!valid()||rounds.jobs.has(guest)||binding.gvg?.request||binding.gvg?.attempt)throw Error('等待前台角色空闲');};
+        const state=await require('./boss-entry').adapter(controller,'beast',check)('state');
+        check();
+        if(state!=='open'&&!/^inside:[1-9]\d*$/.test(state)){
+          binding.captureStatus=state==='closed'?'尚未开放，稍后再检查':'等待角色空闲或活动状态更新';
+          return;
+        }
+        if(!activities.canCapture(binding,Date.now()))return;
+      }
+      if(!valid())throw Error('请保持游戏在前台，先停止日常或托管');
+      const notify=message=>{
+        if(!win.isDestroyed())win.webContents.send('activity-round-status',id,message);
+      };
+      const cancelBattle=()=>rounds.cancel(guest);
+      try{
+        if(action==='auto')win.on('resize',cancelBattle);
+        const reserve=kind==='beast'&&action==='auto'?()=>{
+          if(!valid())throw Error('角色或配置已变化');
+          activities.reserveCapture(binding,scheduled);
+        }:undefined;
+        const result=await rounds.run({reserve,guest,controller,binding,service,valid,action,kind,notify,retreat:options.retreat===true});
+        notify(result);
+      }catch(error){notify(error.message);}
+      finally{win.removeListener('resize',cancelBattle);}
   }
   function registerIpc() {
     ipcMain.on('get-flash-preload-settings', event => {
@@ -709,37 +761,13 @@ function start({ app, paths, settings, resource }) {
       if (!games.has(win) || !win.isVisible() || win.isMinimized()) return [];
       return sampleResources(guests.get(win));
     });
-    handle('activity-round',async(event,id,options={})=>{
+    handle('activity-round',(event,id,options={})=>runActivity(BrowserWindow.fromWebContents(event.sender),id,options));
+    handle('timed-activities',async(event,id,payload)=>{
       const win=BrowserWindow.fromWebContents(event.sender);
       if(!games.has(win))throw Error('请在游戏窗口操作');
       const guest=[...(guests.get(win)||[])].find(item=>item.id===id&&!item.isDestroyed());
-      if(!guest)throw Error('请先选择游戏标签');
-      if(options.action==='stop'){rounds.cancel(guest);return;}
-      if(!settings.get('operationRecording'))throw Error('请先在辅助功能开启鼠标记忆');
       const controller=visibilityControllers.get(guest);
-      const binding=activities.bindings.get(controller);
-      const {action,kind,token}=options;
-      if(!binding||binding.token!==token)throw Error('请重新打开当前角色的活动页');
-      const service=getRecorder();
-      const valid=()=>recorder===service && !guest.isDestroyed() && !win.isDestroyed() &&
-        activeGuest()===id && visibleGuests.get(win)===id && visibilityControllers.get(guest)===controller &&
-        activities.bindings.get(controller)===binding && binding.token===token && controller.hasAuthenticatedPlayer() &&
-        !controller.dailyQueue.active && !controller.dailyQueue.stopping && !controller.trusteeship?.active &&
-        require('./ninja-awakening').officialGuest(guest);
-      if(!valid())throw Error('请保持游戏在前台，先停止日常或托管');
-      const notify=message=>{
-        if(!win.isDestroyed())win.webContents.send('activity-round-status',id,message);
-      };
-      try{
-        const result=await rounds.run({guest,controller,binding,service,valid,action,kind,notify});
-        notify(result);
-      }catch(error){notify(error.message);}
-    });
-    handle('timed-activities',(event,id,payload)=>{
-      const win=BrowserWindow.fromWebContents(event.sender);
-      if(!games.has(win))throw Error('请在游戏窗口操作');
-      const guest=[...(guests.get(win)||[])].find(item=>item.id===id&&!item.isDestroyed());
-      return activities.state(visibilityControllers.get(guest),payload);
+      return activities.state(controller,payload);
     });
     handle('daily-queue', async (event, action, id, payload) => {
       if (!settings.get('dailyTasks') && !['state','stop'].includes(action)) throw new Error('自动日常未开启');

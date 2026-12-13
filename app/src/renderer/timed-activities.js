@@ -1,139 +1,177 @@
 'use strict';
-window.mountTimedActivities=function(root,invoke,id){
- const events={battlefield:'仙界战场',arena:'仙界竞技场',war:'忍界大战',cross:'跨服忍战',beast:'组织通灵兽',fox:'九尾入侵'};
- const fairy=k=>k==='battlefield'||k==='arena';
+window.mountTimedActivities=function(root,invoke,id,shelf,overview,reveal){
+ const events={battlefield:'仙界战场',arena:'仙界竞技场',autoWar:'忍界大战',autoCross:'跨服忍战',beast:'组织通灵兽',fox:'九尾入侵'};
+ const wars=['autoWar','autoCross'];
+ const toggles=['battlefield','arena',...wars];
  const days=[1,2,3,4,5,6,0];
- const roundLabels={enter:'录制开战',leave:'录制撤退',once:'开战并在 3 秒后撤退一次',native:'等待游戏自动开战后撤退一次'};
- function roundControls(k){
-  const buttons=Object.keys(roundLabels).filter(a=>a!=='native'||k==='fox').map(a=>
-   '<button type="button" data-kind="'+k+'" data-round="'+a+'">'+roundLabels[a]+'</button>').join('');
-  return '<details class="activity-guide"><summary>单轮回放 · 实验性</summary>'+
-   '<small>先开启鼠标记忆并手动进场。首次在地图录制开战单击，再在战斗中录制撤退单击。录制会实际点击，可能消耗次数。九尾原生自动战斗只需录制撤退。</small>'+
-   '<small>使用相同地图、窗口大小和缩放。请自行核对目标、剩余次数并关闭遮挡弹窗。回放无法识别按钮，位置变化可能点偏。切换标签可停止。</small>'+
-   buttons+'</details>';
+ function boss(k){
+  const beast=k==='beast';
+  const hint=beast?'自动检查是否开放，未开放就跳过。进场后按剩余次数开战，每次战斗 3 秒后撤退并确认奖励。':
+   '进场后请开启游戏自带的自动战斗。默认只进场，不会撤退。';
+  return '<small class="activity-hint">'+hint+'</small>'+
+   (beast?'<label><span>自动抓捕组织通灵兽</span><input type="checkbox" name="beastCapture"></label>'+
+    '<div data-schedule hidden><div class="activity-days">'+
+    '<label><input type="radio" name="beastMode" value="auto" checked>自动识别</label>'+
+    '<label><input type="radio" name="beastMode" value="manual">手动设置</label></div>'+
+    '<div data-reservation hidden><div class="activity-days">'+days.map((d,i)=>
+     '<label><input type="checkbox" data-day="'+d+'">周'+'一二三四五六日'[i]+'</label>').join('')+
+    '</div><label><span>预约时间（北京时间）</span><input type="text" name="captureTime" maxlength="5" value="18:00"></label></div>'+
+    '<small data-policy></small><small data-capture></small></div>':
+    '<label>本次开战 3 秒后撤退一次<input type="checkbox" name="retreat"></label>')+
+   '<button type="button" class="activity-auto" data-kind="'+k+'" data-round="auto">'+(beast?'检查并抓捕':'进入九尾')+'</button>';
  }
- function extra(k){
-  if(k!=='beast'&&k!=='fox')return '';
-  const weekdays=days.map(d=>'<label><input type="checkbox" name="'+k+d+'">周'+'日一二三四五六'[d]+'</label>').join('');
-  const hint=k==='beast'?
-   '<small>按组织预约日设置。日常锻炼 → 限时活动 → 通灵兽抓捕。进场后以剩余攻击次数为准。</small>'+
-   '<div class="activity-days">今日已用（手动，零点重置）'+[0,1,2].map(n=>'<label><input type="radio" name="beastCount" value="'+n+'">'+n+' / 2</label>').join('')+'</div>':
-   '<label><span>今日已领奖（手动，零点重置）</span><input type="checkbox" name="foxDone"></label>';
-  const steps=k==='beast'?
-   '在组织通灵兽中选择「抓捕」，核对预约难度后点「立即参加」。进场后核对剩余次数，点顶部通灵兽头像寻路。':
-   '九尾未经测试。请从游戏活动入口进场，检查游戏内自动战斗开关。以实际结算为准。';
-  const guide='<details class="activity-guide"><summary>进场与领奖指引</summary><p>'+steps+'</p>'+
-   '<button type="button" data-start="'+k+'">已进入战斗，计时 3 秒</button>'+
-   '<small role="status" data-timer="'+k+'"></small>'+
-   '<button type="button" data-reward="'+k+'">已在游戏确认奖励，记一次</button>'+
-   '<small data-result="'+k+'"></small></details>';
-  return '<div class="activity-days" role="group" aria-label="'+events[k]+'提醒星期">'+weekdays+'</div>'+
-   '<small data-next="'+k+'"></small>'+hint+roundControls(k)+guide;
+ const keys=Object.keys(events);
+ function row(k){
+  const content=k==='fox'||k==='beast'?boss(k):
+   wars.includes(k)?
+    '<label><span>有资格时自动进场 · 实验性</span><input type="checkbox" name="'+k+'"></label>'+
+    '<small class="activity-hint">每天 19:00–23:00 检查，可能打开组织页面。两项都开时优先跨服。请自行报名和战斗。识别人满就停止本轮，请手动鼓舞（自动鼓舞待开发）。未确认进场最多重试 3 次。</small>'+
+    '<small data-gvg></small>':
+   '<label><span>到点自动报名并尝试进场</span><input type="checkbox" name="'+k+'"></label>';
+  return '<details class="timed-row" data-activity="'+k+'"><summary><strong>'+events[k]+
+   (k==='fox'?' · 未经测试':'')+'</strong><span data-timing></span><small data-state></small></summary>'+
+   '<div class="timed-options">'+content+'</div></details>';
  }
- root.innerHTML='<form><fieldset disabled><h3>自动报名及进入 · 北京时间</h3>'+
-  Object.entries(events).map(([k,name])=>(k==='war'?'<h3>忍战自动进场 · 实验性</h3>'+
-   '<label><span>忍界大战</span><input type="checkbox" name="autoWar"></label>'+
-   '<label><span>跨服忍战</span><input type="checkbox" name="autoCross"></label>'+
-   '<small>每天 19:00–23:00 检查资格，跨服优先。可能打开组织页面。未确认进场最多重试 3 次，识别人满立即停止本轮。需自行报名和战斗。鼓舞功能待开发，请手动鼓舞。</small>'+
-   '<small data-gvg role="status"></small><h3>活动提醒 · 北京时间，时间留空关闭</h3>':'')+
-   '<label><span>'+name+(k==='fox'?' · 未经测试':'')+'</span>'+(fairy(k)?'<small></small><input type="checkbox" name="'+k+'">':'<input type="text" maxlength="5" placeholder="HH:MM" name="'+k+'">')+'</label>'+extra(k)).join('')+
-  '<button type="submit">保存设置</button></fieldset><p role="status">正在读取角色设置…</p></form>';
+ root.innerHTML='<h4 class="task-heading">限时活动 <span>'+keys.length+' 项</span><small>本角色共用 · 北京时间</small></h4>'+
+  '<form><fieldset disabled>'+keys.map(row).join('')+
+  '<div class="timed-save"><p role="status">正在读取角色设置…</p><button type="submit">保存限时设置</button></div></fieldset></form>';
+ shelf.innerHTML=keys.map(k=>'<button type="button" class="daily-available" data-timed="'+k+'">'+events[k]+
+  '<span>'+(k==='fox'?'手动启动':'设置')+'</span></button>').join('');
+ const rows={};
+ for(const k of keys){
+  const item=rows[k]=root.querySelector('[data-activity="'+k+'"]');
+  shelf.querySelector('[data-timed="'+k+'"]').onclick=()=>{
+   item.open=true;
+   reveal(item);
+  };
+ }
  const form=root.querySelector('form'),fields=form.querySelector('fieldset'),status=form.querySelector('p[role=status]');
  let data,closed=false,interval,inFlight;
- const started=new Map();
- function progress(value){
-  if(!data||data.value.beastDate!==value.beastDate)started.clear();
-  form.elements.beastCount.value=String(value.beastCount||0);
-  form.elements.foxDone.checked=!!value.foxDone;
-  for(const k of ['beast','fox']){
-   const done=k==='fox'?value.foxDone:value.beastCount===2;
-   form.querySelector('[data-reward="'+k+'"]').disabled=!!done;
-   form.querySelector('[data-start="'+k+'"]').disabled=!!done;
-   if(done)started.delete(k);
-   if(!started.has(k))form.querySelector('[data-timer="'+k+'"]').textContent='';
-   form.querySelector('[data-result="'+k+'"]').textContent=done?
-    '今天已记录完毕，请在游戏内确认结算后退出活动。':
-    k==='beast'&&value.beastCount===1?'已记录一次。如果还有机会，可再点顶部头像。':'';
-  }
+ form.elements.retreat.onchange=()=>{
+  form.querySelector('[data-kind=fox]').textContent=form.elements.retreat.checked?'进场并等待撤退':'进入九尾';
+ };
+ const reservations=[...form.querySelectorAll('[data-day]')];
+ function showSchedule(){
+  const manual=form.elements.beastMode.value==='manual';
+  form.querySelector('[data-schedule]').hidden=!form.elements.beastCapture.checked;
+  form.querySelector('[data-reservation]').hidden=!manual;
+  form.querySelector('[data-policy]').textContent=(manual?'每周选 1–2 天，预约时间起至 23:00':'每天 18:00–23:00（北京时间）')+
+   '，角色在前台且空闲时每分钟检查。保存后生效，自动消耗剩余次数。';
  }
- const draw=()=>{
-  const now=Date.now();
-  for(const [k,start] of started){
-   const left=Math.ceil((start+3000-now)/1000);
-   form.querySelector('[data-timer="'+k+'"]').textContent=left>0?'还剩 '+left+' 秒':
-    '计时结束。请自行决定是否撤退，看到奖励并点「确定」后再记录。';
+ form.elements.beastCapture.onchange=showSchedule;
+ for(const mode of form.querySelectorAll('[name=beastMode]'))mode.onchange=showSchedule;
+ const dirty=new Set();
+ form.addEventListener('input',event=>{
+  const key=event.target.closest('[data-activity]')?.dataset.activity;
+  if(!data||!key||key==='fox')return;
+  dirty.add(key);
+  status.textContent='限时设置尚未保存';
+  draw();
+ });
+ const offset=8*3600000,day=86400000;
+ function countdown(ms){
+  const seconds=Math.ceil(ms/1000);
+  return (seconds>=86400?Math.floor(seconds/86400)+' 天 ':'')+new Date(seconds*1000).toISOString().slice(11,19);
+ }
+ function draw(){
+  const now=Date.now(),value=data.value,upcoming=[];
+  const midnight=Math.floor((now+offset)/day)*day-offset;
+  function next(week,hour,minute,endHour){
+   for(let i=0;i<=7;i++){
+    const date=midnight+i*day;
+    if(week.includes(new Date(date+offset).getUTCDay())&&now<date+endHour*3600000)
+     return date+(hour*60+minute)*60000;
+   }
+  }
+  function display(k,label,start,enabled,live,finished=false){
+   const remaining=start>now?countdown(start-now):'';
+   rows[k].querySelector('[data-timing]').textContent=dirty.has(k)?'':label;
+   rows[k].querySelector('[data-state]').textContent=dirty.has(k)?'待保存':k==='fox'?(remaining?'手动 · '+remaining:live):
+    !enabled?'未开启':remaining?remaining:live;
+   rows[k].classList.toggle('is-enabled',enabled);
+   if(enabled)upcoming.push({k,start,remaining,live,finished});
   }
   for(const k of ['arena','battlefield']){
-   const w=data.windows[k],d=Math.max(0,Math.ceil((w.start-now)/1000));
-   const hint=d?Math.floor(d/86400)+' 天 '+new Date(d*1000).toISOString().slice(11,19):
-    now>=w.end?'本场已结束':w.finished?'本场检查结束':data.value[k]?'本场监测中':'未开启';
-   form.elements[k].previousElementSibling.textContent=(k==='arena'?'周六 15:30':'周二、周日 19:30')+' · '+hint;
+   const w=data.windows[k];
+   const finished=w.finished||now>=w.end;
+   display(k,k==='arena'?'周六 15:30':'周二、周日 19:30',w.start,value[k],
+    finished?'本场检查结束':'监测中',finished);
   }
- };
- async function sync(save,reward){
+  for(const k of wars){
+   display(k,'每天 19:00–23:00',next(days,19,0,23),value[k],'监测中');
+   rows[k].querySelector('[data-gvg]').textContent=value[k]?data.gvg||'':'';
+  }
+  const manual=value.beastMode==='manual',week=manual?value.captureDays:days;
+  const time=manual?value.captureTime:'18:00';
+  const [hour,minute]=time.split(':').map(Number);
+  const label=manual&&week.length?week.map(d=>'周'+'日一二三四五六'[d]).join('、')+' '+time:'自动识别 · 18:00–23:00';
+  const reserved=data.captureStatus==='今日已启动，不再自动重试';
+  const start=next(week,hour,minute,23);
+  display('beast',label,start,value.beastCapture,data.captureStatus||'等待前台检查',reserved&&start<=now);
+  const fox=next([4],20,10,21);
+  display('fox','周四 20:10 进场 · 20:20 开战',fox,false,now<fox+600000?'开战前 '+countdown(fox+600000-now):'手动启动');
+  upcoming.sort((a,b)=>a.start-b.start);
+  const first=upcoming.find(item=>!item.finished);
+  overview.textContent='限时活动 · 已开启 '+upcoming.length+' 项'+(first?'　'+events[first.k]+' '+(first.remaining||first.live):'')+'　›';
+ }
+ async function sync(save){
   if(closed || (inFlight && (!save || inFlight.save)))return;
   // A user write supersedes a pending poll. Ignore its late response and cleanup.
   const request={save};
   inFlight=request;
   const value={};
-  for(const k of Object.keys(events))value[k]=fairy(k)?form.elements[k].checked:form.elements[k].value.trim();
+  for(const k of toggles)value[k]=form.elements[k].checked;
   if(save){
-   for(const k of ['beast','fox'])value[k+'Days']=days.filter(d=>form.elements[k+d].checked);
-   for(const k of ['autoWar','autoCross'])value[k]=form.elements[k].checked;
-   value.beastDate=data.value.beastDate;
-   value.beastCount=Number(form.elements.beastCount.value);
-   value.foxDone=form.elements.foxDone.checked;
-   if(reward && (value.beastCount!==(data.value.beastCount||0)||value.foxDone!==!!data.value.foxDone)){
-    status.textContent='请先保存手动修改的领奖记录';inFlight=null;return;
+   value.beastCapture=form.elements.beastCapture.checked;
+   value.beastMode=form.elements.beastMode.value;
+   value.captureDays=reservations.filter(el=>el.checked).map(el=>Number(el.dataset.day));
+   value.captureTime=form.elements.captureTime.value.trim();
+   if(!value.beastCapture||value.beastMode==='auto'){
+    value.captureTime=data.value.captureTime||'18:00';
+    value.captureDays=data.value.captureDays||[];
+   }
+   if(value.beastCapture&&!data.value.beastCapture&&
+      !window.confirm('保存后该角色会在活动开放时自动进场，用完剩余攻击次数。切换标签可停止，当天不会自动重试。确认开启？')){
+    inFlight=null;return;
    }
    fields.disabled=true;
   }
   try{
-   const payload=reward?{reward,date:data.value.beastDate,token:data.token}:save?{value,token:data.token}:null;
+   const payload=save?{value,token:data.token}:null;
    const next=await invoke('timed-activities',id,payload);
    if(closed||inFlight!==request)return;
-   if(!save&&data&&data.token!==next.token){status.textContent='角色或配置已变化，请重新打开活动页';clearInterval(interval);data=null;return;}
-   if(!data||save||data.value.beastDate!==next.value.beastDate){
-    if(reward)started.delete(reward);
-    progress(next.value);
-   }
-   for(const k of ['beast','fox']){
-    const at=next.nextAt?.[k];
-    const when=at?new Date(at+28800000).toISOString().slice(5,16).replace('T',' '):'关闭';
-    form.querySelector('[data-next="'+k+'"]').textContent='已保存的下次提醒 · '+when;
-   }
-   form.querySelector('[data-gvg]').textContent=next.gvg||'';
-   if(!data||(save&&!reward)){
-    for(const k of ['autoWar','autoCross'])form.elements[k].checked=!!next.value[k];
-    for(const k of ['beast','fox'])for(const d of days)form.elements[k+d].checked=(next.value[k+'Days']||days).includes(d);
-    for(const k of Object.keys(events))form.elements[k][fairy(k)?'checked':'value']=next.value[k];
+   if(!save&&data&&data.token!==next.token){status.textContent='角色或配置已变化，请重新打开活动页';clearInterval(interval);overview.textContent='限时设置已变化，请重新打开';data=null;return;}
+   form.querySelector('[data-capture]').textContent=next.captureStatus||'';
+   if(!data||save){
+    dirty.clear();
+    form.elements.beastCapture.checked=!!next.value.beastCapture;
+    form.elements.beastMode.value=next.value.beastMode||'auto';
+    form.elements.captureTime.value=next.value.captureTime||'18:00';
+    for(const el of reservations)el.checked=(next.value.captureDays||[]).includes(Number(el.dataset.day));
+    showSchedule();
+    for(const k of toggles)form.elements[k].checked=!!next.value[k];
     status.textContent=save?'设置已保存':'';
    }
-   if(reward)status.textContent='已保存领奖记录。其他设置如有改动，请另点保存设置。';
    data=next;draw();
   }catch(e){if(!closed&&inFlight===request)status.textContent=e.message;}
   finally{if(inFlight===request){inFlight=null;fields.disabled=!data;}}
- }
- for(const button of form.querySelectorAll('[data-start]')){
-  button.onclick=()=>{if(data){started.set(button.dataset.start,Date.now());draw();}};
- }
- for(const button of form.querySelectorAll('[data-reward]')){
-  button.onclick=e=>{if(data&&e.detail<=1)sync(true,button.dataset.reward);};
  }
  for(const button of form.querySelectorAll('[data-round]')){
   button.onclick=()=>{
    if(!data||inFlight?.save)return;
    const {kind,round:action}=button.dataset;
-   const label=events[kind]+' · '+roundLabels[action];
-   if(!window.confirm(label+'。确认已手动进场且画面无遮挡？操作将实际生效，可能消耗挑战次数。未保存的设置会丢失。'))return;
+   const retreat=kind==='fox'&&form.elements.retreat.checked;
+   const message=kind==='beast'?'活动开放时会进场并用完剩余攻击次数（最多两次），每次战斗 3 秒后撤退并确认奖励。':
+    retreat?'九尾未经实测。进场后请开启游戏自动战斗。检测到战斗持续 3 秒将撤退一次，可能影响奖励。':'九尾未经实测。本次仅进场，不会撤退。';
+   if(!window.confirm(message+'切换标签可停止。未保存的设置会丢失。确定继续？'))return;
    const token=data.token;
    window.EasyDailyPanel.close();
-   invoke('activity-round',id,{action,kind,token}).catch(e=>window.alert(e.message));
+   invoke('activity-round',id,{action,kind,token,retreat}).catch(e=>window.alert(e.message));
   };
  }
  form.onsubmit=e=>{e.preventDefault();if(data)sync(true);};
  let ticks=0;
  interval=setInterval(()=>{if(data)draw();if(++ticks%15===0)sync(false);},1000);
  sync(false);
- return ()=>{closed=true;clearInterval(interval);};
+ return {count:keys.length,dispose(){closed=true;clearInterval(interval);}};
 };

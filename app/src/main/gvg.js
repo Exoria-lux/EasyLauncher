@@ -17,13 +17,14 @@ function windowAt(now) {
 }
 
 class Gvg {
-  constructor(controller,mode,clock={now:Date.now,setTimeout,clearTimeout},history=new Map(),notify) {
+  constructor(controller,mode,clock={now:Date.now,setTimeout,clearTimeout},history=new Map(),notify,bossBusy) {
     this.controller=controller;
     this.mode=mode;
     this.clock=clock;
     this.message='等待角色就绪';
     this.history=history;
     this.notify=notify;
+    this.bossBusy=bossBusy;
     this.schedule(3000);
   }
   stop() {
@@ -56,10 +57,16 @@ class Gvg {
       this.schedule(w.active?10000:30000);
       return;
     }
+    if(this.bossBusy?.()){
+      this.request=null;
+      this.message='通灵兽或九尾活动进行中，暂停忍战';
+      this.schedule(5000);
+      return;
+    }
     const [contextId]=c.readyContexts;
     const valid=()=>{
       const current=windowAt(this.clock.now());
-      return !this.stopped && current.active && current.day===w.day && c.hasAuthenticatedPlayer() &&
+      return !this.stopped && !this.bossBusy?.() && current.active && current.day===w.day && c.hasAuthenticatedPlayer() &&
         c.readyContexts.size===1 && c.readyContexts.has(contextId);
     };
     if(this.day!==w.day) {

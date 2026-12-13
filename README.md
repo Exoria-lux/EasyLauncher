@@ -7,7 +7,7 @@
 
 《火影忍者 Online》非官方桌面启动器，支持多账号分组、独立角色会话、自动日常和战斗回放。原版由依赖小黑开发，社区从 1.4.1 版起继续维护。
 
-**[下载最新正式补丁](https://github.com/WizLiang/EasyLauncher/releases/latest)** · [历史版本与更新记录](https://github.com/WizLiang/EasyLauncher/releases) · [反馈问题](https://github.com/WizLiang/EasyLauncher/issues) · [仓库统计](https://github.com/WizLiang/EasyLauncher/actions/workflows/traffic.yml) · [统计说明](docs/traffic.md)
+**[下载最新正式补丁](https://github.com/WizLiang/EasyLauncher/releases/latest)** · [历史版本与更新记录](https://github.com/WizLiang/EasyLauncher/releases) · [反馈问题](https://github.com/WizLiang/EasyLauncher/issues)
 
 需要自备 Windows x64 原版 1.4.1。发布页只提供累积补丁，可从原版或保留原版备份的旧补丁直接更新。
 
@@ -165,9 +165,3 @@ EasyLauncher 是出于个人兴趣、技术学习及软件维护目的开展的�
 - 原版 EasyLauncher（1.4.1 及此前版本）作者：**依赖小黑**。
 - 原项目参考：火影OL助手、[NarutoOnlineLauncher](https://github.com/kirito10010/naruto-launcher)、GameLauncher、360游戏大厅、KonohaHubLauncher。
 - 1.4.1 的应用代码来自原发行包，元数据与声明见 [app/package.json](app/package.json)，第三方组件与授权边界详见 [第三方组件说明](app/THIRD-PARTY-NOTICES.md)。
-
-## 仓库流量统计
-
-[![仓库克隆、浏览与补丁下载趋势](https://raw.githubusercontent.com/WizLiang/EasyLauncher/traffic-data/traffic.svg)](https://github.com/WizLiang/EasyLauncher/tree/traffic-data)
-
-统计每日更新，累计值仅覆盖已归档日期；克隆、浏览和下载次数不代表独立用户人数。首次成功发布统计图前，此处可能暂时无法显示。详见[统计说明](docs/traffic.md)。

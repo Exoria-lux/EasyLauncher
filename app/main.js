@@ -26,11 +26,11 @@ try {
     const keepAlive = () => {};
     app.on('window-all-closed', keepAlive);
     app.whenReady().then(async () => {
-      const dark = settings.get('followSystem') ? nativeTheme.shouldUseDarkColors : settings.get('theme') === 'dark';
+      const themeId = settings.get('followSystem') ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light') : settings.get('theme');
       const {readSystemDark, windowIconPath} = require('./src/main/system-icons');
       const systemDark = await readSystemDark(nativeTheme);
       const accepted = await usageNotice.confirmUsage(settings, () => usageNotice.showNotice({
-        app, BrowserWindow, ipcMain, icon: windowIconPath(resource, systemDark), dark
+        app, BrowserWindow, ipcMain, icon: windowIconPath(resource, systemDark), theme: themeId
       }));
       app.removeListener('window-all-closed', keepAlive);
       if (!accepted) {

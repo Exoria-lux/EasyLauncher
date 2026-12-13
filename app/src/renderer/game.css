@@ -68,7 +68,7 @@
       -webkit-app-region: no-drag;
     }
     .tbtn:hover { background: rgba(128,128,128,.16); }
-    .tbtn.active { background: var(--accent); color: #fff; }
+    .tbtn.active { background: var(--accent); color: var(--on-accent,#fff); }
     body.fullscreen .toolbar { display: none; }
     body.fullscreen .tab-sidebar { top: 0; height: 100vh; }
     body.fullscreen .account-sidebar { top: 0; height: 100vh; }
@@ -128,7 +128,7 @@
     .tab.active {
       background: var(--accent);
       border-color: var(--accent);
-      color: #fff;
+      color: var(--on-accent,#fff);
     }
     .tab-close {
       font-size: 10px;
@@ -140,7 +140,7 @@
       color: #e74c3c;
     }
     .tab.active .tab-close:hover {
-      color: #fff;
+      color: var(--on-accent,#fff);
     }
     .tab-add {
       height: 28px;
@@ -266,7 +266,7 @@
     }
     .tab-sidebar-item.active {
       background: var(--accent);
-      color: #fff;
+      color: var(--on-accent,#fff);
     }
     .tab-sidebar-name {
       flex: 1;
@@ -285,7 +285,7 @@
       color: #e74c3c;
     }
     .tab-sidebar-item.active .tab-sidebar-close:hover {
-      color: #fff;
+      color: var(--on-accent,#fff);
     }
     .menu-popover {
       position: absolute;
@@ -364,7 +364,7 @@
     #awakening-dialog p { line-height:1.55; margin:0 0 16px; white-space:pre-line; }
     #awakening-dialog div { display:flex; justify-content:flex-end; gap:8px; }
     #awakening-dialog button { padding:5px 12px; color:inherit; background:var(--btnBg); border:1px solid var(--border); border-radius:5px; cursor:pointer; }
-    #awakening-dialog #start-awakening { background:var(--accent); color:#fff; }
+    #awakening-dialog #start-awakening { background:var(--accent); color: var(--on-accent, #fff); }
     #stop-awakening { width:auto; padding:0 9px; white-space:nowrap; }
     #stop-awakening[hidden] { display:none; }
     .webview-wrap.awakening-running webview { pointer-events:none; }
@@ -373,7 +373,7 @@
     .empty-game button:hover { background:var(--btnHover); color:var(--text); }
     .login-choice p { margin:0 0 12px; }
     .login-choice button { padding:7px 12px; color:var(--text); border:1px solid var(--border); border-radius:6px; background:var(--bg1); cursor:pointer; }
-    .login-choice button:first-of-type { background:var(--accent); color:#fff; }
+    .login-choice button:first-of-type { background:var(--accent); color: var(--on-accent, #fff); }
     .game-load-error { position:absolute; z-index:2; top:50%; left:50%; transform:translate(-50%,-50%); margin:0; width:max-content; max-width:80%; padding:12px 18px; border:1px solid var(--border); border-radius:10px; background:var(--bg1); color:var(--text); text-align:center; }
     #game-fps { position:absolute; z-index:2; top:8px; left:8px; min-width:56px; padding:3px 7px; border-radius:5px; background:rgba(0,0,0,.72); color:#fff; text-align:center; font-size:12px; font-variant-numeric:tabular-nums; pointer-events:none; }
     .webview-wrap webview {
@@ -562,7 +562,7 @@
       color: var(--text);
     }
     .account-sidebar-action-btn.open {
-      color: #fff;
+      color: var(--on-accent,#fff);
       background: var(--accent);
     }
     .account-sidebar-action-btn.open:hover { filter:brightness(.92); }
@@ -665,7 +665,7 @@
     }
     .btn-confirm {
       background: var(--accent);
-      color: #fff;
+      color: var(--on-accent,#fff);
       font-weight: bold;
     }
     .btn-confirm:hover {
@@ -780,7 +780,7 @@
 .daily-run-status { font-size:13px; line-height:1.6; overflow-wrap:anywhere; margin-bottom:12px !important; }
 .daily-run-buttons { display:flex; gap:9px; }
 .daily-run-buttons button { padding:9px 14px; border:1px solid var(--btnBorder); color:var(--text); background:var(--bg1); border-radius:7px; font-size:13px; }
-.daily-run-buttons .daily-run { flex:1; background:var(--accent); border-color:var(--accent); color:white; }
+.daily-run-buttons .daily-run { flex:1; background:var(--accent); border-color:var(--accent); color:var(--on-accent,#fff); }
 .daily-feed-heading { padding:16px 17px 8px; }
 .daily-clear { background:transparent; border:0; color:var(--sub); font-size:12px !important; padding:4px; }
 .daily-feed { flex:1; min-height:0; overflow:auto; padding:8px 17px 17px; }
@@ -801,13 +801,13 @@
 .daily-config-name { width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid var(--btnBorder); border-radius:6px; background:var(--bg1); color:var(--text); font:inherit; }
 .daily-config-dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:18px; }
 .daily-config-dialog-actions button { padding:7px 12px; border:1px solid var(--btnBorder); font-size:13px; cursor:pointer; }
-.daily-config-dialog-actions button[type="submit"] { background:var(--accent); border-color:var(--accent); color:white; }
+.daily-config-dialog-actions button[type="submit"] { background:var(--accent); border-color:var(--accent); color:var(--on-accent,#fff); }
 .easy-shop-card { position:absolute; z-index:3; display:grid; gap:8px; width:min(210px,23%); min-width:142px; transform:translateX(-100%); padding:11px; box-sizing:border-box; border:1px solid var(--border); border-radius:9px; background:var(--bg1); color:var(--text); font-size:13px; box-shadow:0 3px 12px #0004; }
 .easy-shop-card[hidden],.easy-shop-dialog [hidden] { display:none; }
 .easy-shop-actions { display:flex; gap:6px; flex-wrap:wrap; }
 .easy-shop-actions button { border:1px solid var(--btnBorder); background:var(--bg1); color:var(--text); font:inherit; padding:6px 8px; border-radius:6px; cursor:pointer; }
 .easy-shop-actions button:disabled { opacity:.5; cursor:default; }
-.easy-shop-actions .easy-shop-run { color:white; border-color:var(--accent); background:var(--accent); }
+.easy-shop-actions .easy-shop-run { color:var(--on-accent,#fff); border-color:var(--accent); background:var(--accent); }
 .easy-shop-status { margin:0; line-height:1.55; overflow-wrap:anywhere; }
 .easy-shop-results { max-height:min(200px,25vh); overflow:auto; }
 .easy-shop-results summary { cursor:pointer; }
@@ -882,3 +882,24 @@
 
 .activity-days{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px}
 .activity-days label{gap:4px;border:0;padding:7px 0}
+
+    /* 黑金：线条是暗金色，不能再当中性的悬停底色，改用主题下发的暖色近黑 */
+    [data-theme=black-gold] .tbtn:not(:disabled):hover, [data-theme=black-gold] .mi:hover, [data-theme=black-gold] .cbtn:not(.close):hover { background:var(--btnHover); }
+    [data-theme=black-gold] .btn-cancel { background:var(--selection); }
+    [data-theme=black-gold] .btn-cancel:hover { background:var(--selection-hover); }
+    [data-theme=black-gold] .account-group-header:hover { background:var(--btnHover); }
+    [data-theme=black-gold] #audio-volume::-webkit-slider-runnable-track { background:var(--btnBorder); }
+    /* 黑金：托管开关未选中时改用主题关闭态，选中时圆点为黑色 */
+    [data-theme=black-gold] .daily-trust-option input:not(:checked) { background:var(--switch-off); }
+    [data-theme=black-gold] .daily-trust-option input:checked::before { background:var(--on-accent); }
+    /* 黑金：新活动的实心按钮文字用强调色上的颜色 */
+    [data-theme=black-gold] .activity-view button { color:var(--on-accent); }
+    /* 黑金：纯黑底上把线条加粗一点，轮廓更清楚 */
+    [data-theme=black-gold] .toolbar { border-bottom-width:2px; }
+    [data-theme=black-gold] .account-sidebar { border-left-width:2px; }
+    [data-theme=black-gold] .daily-page,
+    [data-theme=black-gold] .account-sidebar-item,
+    [data-theme=black-gold] .easy-shop-card,
+    [data-theme=black-gold] .timed-row,
+    [data-theme=black-gold] .activity-toast { border-width:2px; }
+    [data-theme=black-gold] .daily-overlay .daily-page { border-color:var(--btnBorder); }

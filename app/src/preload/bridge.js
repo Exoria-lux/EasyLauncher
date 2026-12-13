@@ -44,7 +44,6 @@ invoke.add('account-context-menu');
 invoke.add('resolve-account-zone');
 invoke.add('check-account-switch');
 invoke.add('open-official-login');
-receive.add('activity-reminder');
 receive.add('daily-tasks-enabled');
 receive.add('meow-quiz-enabled');
 receive.add('meow-quiz-changed');

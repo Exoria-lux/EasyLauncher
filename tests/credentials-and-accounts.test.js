@@ -919,3 +919,207 @@ test('switching to a new zone follows the confirmed entry even after changing pr
     f.sessions.cancel(owner);
   }
 });
+
+function cookieJar(initial = []) {
+  const items = initial.map(c => ({ path: '/', ...c }));
+  return {
+    items,
+    async get(filter = {}) {
+      return items.filter(c => !filter.name || c.name === filter.name);
+    },
+    async set(details) {
+      const host = new URL(details.url).hostname;
+      const domain = details.domain || host;
+      const cookiePath = details.path || '/';
+      const idx = items.findIndex(c => c.name === details.name && c.domain === domain && (c.path || '/') === cookiePath);
+      const entry = {
+        domain,
+        hostOnly: !details.domain,
+        name: details.name,
+        value: details.value,
+        path: cookiePath,
+        secure: !!details.secure,
+        httpOnly: !!details.httpOnly
+      };
+      if (Number.isFinite(details.expirationDate)) entry.expirationDate = details.expirationDate;
+      if (details.sameSite) entry.sameSite = details.sameSite;
+      if (idx >= 0) items[idx] = entry;
+      else items.push(entry);
+    },
+    async remove(url, name) {
+      const u = new URL(url);
+      for (let i = items.length - 1; i >= 0; i--) {
+        const host = items[i].domain.replace(/^\./, '');
+        if (items[i].name === name && host === u.hostname && (items[i].path || '/') === (u.pathname || '/')) {
+          items.splice(i, 1);
+        }
+      }
+    },
+    discardSessionCookies() {
+      for (let i = items.length - 1; i >= 0; i--) {
+        if (!Number.isFinite(items[i].expirationDate)) items.splice(i, 1);
+      }
+    }
+  };
+}
+
+test('remembered role restores Chromium-discarded session cookies across restarts without exposing tickets to views or backups', async () => {
+  const { migrationBackup } = require('../app/src/main/vault');
+  const now = Math.floor(Date.now() / 1000);
+  const f = fixture([card]);
+  const first = f.open('remember', f.accounts.find(card.id));
+  const jar = cookieJar([
+    { domain: '.qq.com', name: 'uin', value: 'o0' + qq },
+    { domain: '.qq.com', name: 'skey', value: '@TEST_SKEY_1' },
+    { domain: '.huoying.qq.com', name: 'p_uin', value: 'o0' + qq },
+    { domain: '.huoying.qq.com', name: 'p_skey', value: 'TEST_HUOYING_PSKEY' },
+    { domain: '.minigame.qq.com', name: 'p_uin', value: 'o0' + qq, secure: true },
+    { domain: '.minigame.qq.com', name: 'p_skey', value: 'TEST_HALL_PSKEY', secure: true },
+    { domain: '.huoying.qq.com', name: 'openid', value: 'TEST_OPENID', expirationDate: now + DAY },
+    { domain: '.huoying.qq.com', name: 'access_token', value: 'TEST_TOKEN', expirationDate: now + DAY },
+    { domain: '.qq.com', name: 'uin', value: 'o0999999999' },
+    { domain: '.evil.example', name: 'skey', value: '@TEST_SKEY_1' }
+  ]);
+  const ses = f.fromPartition(first.plan.partition);
+  ses.cookies = jar;
+  assert.ok(f.sessions.confirm(first.ctx, qq, '1', '一区', null, null, { source: 'qqgame', connect: '1' }));
+  assert.equal(await f.sessions.captureTicket(first.ctx, ses, qq), true);
+  assert.equal(await f.sessions.captureTicket(first.ctx, ses, qq), false);
+  await f.sessions.release(first.ctx);
+
+  assert.equal(f.accounts.pick(card.id).sessionTicket, undefined);
+  assert.doesNotMatch(JSON.stringify(f.accounts.all()), /TEST_SKEY_1|TEST_HALL_PSKEY|TEST_TOKEN|sessionTicket/);
+  assert.doesNotMatch(JSON.stringify(migrationBackup(f.vault.read())), /TEST_SKEY_1|TEST_HALL_PSKEY|TEST_TOKEN|sessionTicket/);
+
+  jar.discardSessionCookies();
+  assert.equal(jar.items.some(c => c.name === 'skey' || c.name === 'p_skey'), false);
+
+  const restarted = fixture(f.vault.read(), [first.plan.partition]);
+  const restoredSes = restarted.fromPartition(first.plan.partition);
+  restoredSes.cookies = jar;
+  const owner = {}, role = restarted.accounts.find(card.id);
+  const { QQGAME } = require('../app/src/main/game-runtime');
+  const plan = restarted.sessions.prepare(owner, 'tab-2-1', role, role, undefined, QQGAME);
+  assert.equal(gameLocation(plan.url).zone, '1');
+  assert.equal(await restarted.sessions.restoreTicket(owner, 'tab-2-1'), true);
+  assert.equal(await restarted.sessions.restoreTicket(owner, 'tab-2-1'), false);
+
+  assert.ok(jar.items.some(c => c.domain === '.huoying.qq.com' && c.name === 'skey' && c.value === '@TEST_SKEY_1'));
+  assert.ok(jar.items.some(c => c.domain === '.huoying.qq.com' && c.name === 'p_skey' && c.value === 'TEST_HUOYING_PSKEY'));
+  assert.ok(jar.items.some(c => c.domain === '.minigame.qq.com' && c.name === 'p_skey' && c.value === 'TEST_HALL_PSKEY'));
+  assert.ok(jar.items.some(c => c.domain === '.minigame.qq.com' && c.name === 'uin' && normalizeUin(c.value) === qq));
+  assert.equal(jar.items.some(c => c.domain === '.qq.com' && c.name === 'p_skey'), false);
+  assert.equal(jar.items.some(c => normalizeUin(c.value) === '999999999'), false);
+  restarted.sessions.cancel(owner, 'tab-2-1');
+});
+
+test('explicit zone switch replays source ticket on idle profile while temporary mode never captures or replays', async () => {
+  const f = fixture([card]);
+  const first = f.open('remember', f.accounts.find(card.id));
+  const jar = cookieJar([
+    { domain: '.huoying.qq.com', name: 'uin', value: 'o0' + qq },
+    { domain: '.huoying.qq.com', name: 'skey', value: '@TEST_ZONE_SWITCH' }
+  ]);
+  f.fromPartition(first.plan.partition).cookies = jar;
+  assert.ok(f.sessions.confirm(first.ctx, qq, '1', '一区', null, null, { source: 'website' }));
+  assert.equal(await f.sessions.captureTicket(first.ctx, f.fromPartition(first.plan.partition), qq), true);
+  await f.sessions.release(first.ctx);
+  jar.discardSessionCookies();
+
+  const restarted = fixture(f.vault.read(), [first.plan.partition]);
+  restarted.fromPartition(first.plan.partition).cookies = jar;
+  const owner = {}, source = restarted.accounts.find(card.id);
+
+  const tempPlan = restarted.sessions.prepare(owner, 'tab-3-1', source, source, 'temporary', OFFICIAL);
+  const tempJar = cookieJar([{ domain: '.huoying.qq.com', name: 'skey', value: '@TEST_TEMP' }]);
+  restarted.fromPartition(tempPlan.partition).cookies = tempJar;
+  assert.equal(await restarted.sessions.restoreTicket(owner, 'tab-3-1'), false);
+  assert.ok(restarted.sessions.authorize(owner, tempPlan.partition, tempPlan.url));
+  const tempCtx = restarted.sessions.attach(owner, restarted.fromPartition(tempPlan.partition));
+  assert.ok(restarted.sessions.confirm(tempCtx, qq, '1', '一区'));
+  assert.equal(await restarted.sessions.captureTicket(tempCtx, restarted.fromPartition(tempPlan.partition), qq), false);
+  await restarted.sessions.release(tempCtx);
+
+  const switchPlan = restarted.sessions.prepare(owner, 'tab-3-2', source, { zoneId: '2' }, undefined, OFFICIAL);
+  assert.equal(switchPlan.partition, first.plan.partition);
+  assert.equal(await restarted.sessions.restoreTicket(owner, 'tab-3-2'), true);
+  assert.ok(jar.items.some(c => c.domain === '.huoying.qq.com' && c.name === 'skey' && c.value === '@TEST_ZONE_SWITCH'));
+  assert.ok(restarted.sessions.authorize(owner, switchPlan.partition, switchPlan.url));
+  const switchCtx = restarted.sessions.attach(owner, restarted.fromPartition(switchPlan.partition));
+  assert.ok(restarted.sessions.confirm(switchCtx, qq, '2', '二区'));
+  assert.equal(restarted.accounts.findZone(qq, '2').sessionTicket, undefined);
+  assert.equal(await restarted.sessions.captureTicket(switchCtx, restarted.fromPartition(switchPlan.partition), qq), false);
+  await restarted.sessions.release(switchCtx);
+});
+
+test('forgetting a card during ticket replay aborts cookie writes and erases storage afterwards', async () => {
+  const f = fixture([card]);
+  const first = f.open('remember', f.accounts.find(card.id));
+  const jar = cookieJar([
+    { domain: '.huoying.qq.com', name: 'uin', value: 'o0' + qq },
+    { domain: '.huoying.qq.com', name: 'skey', value: '@TEST_RACE' }
+  ]);
+  f.fromPartition(first.plan.partition).cookies = jar;
+  f.sessions.confirm(first.ctx, qq, '1', '一区');
+  await f.sessions.captureTicket(first.ctx, f.fromPartition(first.plan.partition), qq);
+  await f.sessions.release(first.ctx);
+
+  const restarted = fixture(f.vault.read(), [first.plan.partition]);
+  const events = [];
+  const raceSes = restarted.fromPartition(first.plan.partition);
+  const originalClear = raceSes.clearStorageData;
+  raceSes.clearStorageData = async () => { events.push('clear'); await originalClear(); };
+  let writes = 0;
+  const owner = {}, role = restarted.accounts.find(card.id);
+  raceSes.cookies = {
+    async set(details) {
+      writes++;
+      events.push('set:' + details.name);
+      if (writes === 1) {
+        restarted.sessions.forget(role, false);
+        restarted.sessions.cancel(owner, 'tab-4-1');
+      }
+    }
+  };
+  restarted.sessions.prepare(owner, 'tab-4-1', role, role, undefined, OFFICIAL);
+  assert.equal(await restarted.sessions.restoreTicket(owner, 'tab-4-1'), false);
+  assert.equal(writes, 1);
+  assert.equal(events[events.length - 1], 'clear');
+  assert.deepEqual(restarted.erased, [first.plan.partition]);
+});
+
+test('clearStaleTicket drops rejected huoying tokens on fallback while keeping hall cookies, and disarmForQuit preserves verified tabs only', async () => {
+  const f = fixture([card, { ...card, id: 'b', zoneId: '2' }]);
+  const first = f.open('remember', f.accounts.find(card.id));
+  const jar = cookieJar([
+    { domain: '.huoying.qq.com', name: 'skey', value: '@TEST_STALE' },
+    { domain: '.huoying.qq.com', name: 'access_token', value: 'TEST_STALE_TOKEN' },
+    { domain: '.minigame.qq.com', name: 'p_skey', value: 'TEST_HALL_ALIVE', secure: true },
+    { domain: '.minigame.qq.com', name: 'p_uin', value: 'o0' + qq, secure: true }
+  ]);
+  const ses = f.fromPartition(first.plan.partition);
+  ses.cookies = jar;
+  f.sessions.confirm(first.ctx, qq, '1', '一区');
+  assert.equal(await f.sessions.captureTicket(first.ctx, ses, qq), true);
+
+  await f.sessions.clearStaleTicket(first.ctx, ses);
+  assert.equal(f.accounts.find(card.id).sessionTicket, undefined);
+  assert.equal(jar.items.some(c => /huoying\.qq\.com$/.test(c.domain)), false);
+  assert.equal(jar.items.some(c => c.domain === '.minigame.qq.com' && c.name === 'p_skey'), true);
+
+  assert.equal(await f.sessions.captureTicket(first.ctx, { cookies: { get: async () => [
+    { domain: '.huoying.qq.com', name: 'skey', value: '@TEST_FRESH' }
+  ] } }, qq), true);
+  const second = f.open('remember', f.accounts.find('b'));
+  const unverifiedGuest = {};
+  second.ctx.unverified.add(unverifiedGuest);
+  assert.deepEqual(f.vault.read().pendingPartitions, [first.plan.partition, second.plan.partition]);
+
+  f.sessions.disarmForQuit();
+  assert.deepEqual(f.vault.read().pendingPartitions, [second.plan.partition]);
+
+  const restarted = fixture(f.vault.read(), [first.plan.partition, second.plan.partition]);
+  assert.equal(restarted.accounts.find(card.id).browserPartition, first.plan.partition);
+  assert.ok(restarted.accounts.find(card.id).sessionTicket);
+  assert.equal(restarted.accounts.find('b').browserPartition, undefined);
+});

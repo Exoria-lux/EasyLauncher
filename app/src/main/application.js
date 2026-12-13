@@ -9,6 +9,7 @@ const BossKey = require('./boss-key');
 const { GameRenderScale } = require('./game-render-scale');
 const { AudioVolume } = require('./audio-volume');
 const { Vault, protectWindows } = require('./vault');
+const { gameLocation } = require('./credentials');
 const { OfficialSessions } = require('./official-sessions');
 const { Accounts } = require('./accounts');
 const { resolveAccountZone } = require('./account-zones');
@@ -246,8 +247,11 @@ function start({ app, paths, settings, resource }) {
         dedicated?'auto':settings.get('renderWidth')).zoom;
     });
     win.webContents.on('did-attach-webview', (_event, guest) => {
-      let roleActive = false, stopPower;
-      guest.once('destroyed', () => stopPower?.());
+      let roleActive = false, stopPower = null, ticketRefreshTimer = null;
+      const clearTicketRefresh = () => {
+        if (ticketRefreshTimer) { clearTimeout(ticketRefreshTimer); ticketRefreshTimer = null; }
+      };
+      guest.once('destroyed', () => { clearTicketRefresh(); stopPower?.(); });
       function resetRole() {
         if (loginContext.revoked && !win.isDestroyed() && !guest.isDestroyed()) {
           win.webContents.send('game-authenticated', guest.id, null, true);
@@ -258,6 +262,7 @@ function start({ app, paths, settings, resource }) {
           return;
         }
         roleActive = false;
+        clearTicketRefresh();
         stopPower?.();
         stopPower = null;
         const controller = visibilityControllers.get(guest);
@@ -281,13 +286,23 @@ function start({ app, paths, settings, resource }) {
         try { return new URL(url).hostname || '无主机名'; } catch (_) { return '无主机名'; }
       };
       guest.on('did-start-navigation', (_event, url, inPage, isMainFrame) => {
-        if (isMainFrame && !inPage && loginContext.remembered) loginContext.unverified.add(guest);
+        if (isMainFrame && !inPage && loginContext.remembered &&
+            !(loginContext.qq && gameLocation(url)?.zone === loginContext.zone)) {
+          loginContext.unverified.add(guest);
+        }
         if (isMainFrame && !inPage) log(`游戏标签 ${guest.id}：开始加载 ${pageHost(url)}`);
       });
       guest.on('did-navigate', (_event, url) => {
         if (!fallback || loginContext.revoked || guest.isDestroyed()) return;
         const entry = fallback(url);
-        if (entry) guest.loadURL(entry).catch(() => log('返回官方登录入口失败'));
+        if (entry) {
+          if (loginContext.remembered) loginContext.unverified.add(guest);
+          officialSessions.clearStaleTicket(loginContext, guest.session).finally(() => {
+            if (!loginContext.revoked && !guest.isDestroyed()) {
+              guest.loadURL(entry).catch(() => log('返回官方登录入口失败'));
+            }
+          });
+        }
       });
       guest.on('did-frame-navigate', (_event, url, status, _text, isMainFrame) => {
         if (isMainFrame) log(`游戏标签 ${guest.id}：已收到网页 ${pageHost(url)}（HTTP ${status}）`);
@@ -368,8 +383,29 @@ function start({ app, paths, settings, resource }) {
       replayController.battleReplays=new (require('./battle-replay-capture').BattleReplayCapture)(replayController,replayStore,()=>settings.get('battleReplayCapture'),log);
       guest.once('destroyed', () => qualityControllers.delete(guest));
       guest.once('destroyed', () => {activities.release(replayController);visibilityControllers.delete(guest);});
+      if (loginContext.remembered && !loginContext.switchingZone && guest.session?.cookies?.on) {
+        const onCookieChanged = (_event, cookie) => {
+          if (!roleActive || loginContext.revoked || loginContext.unverified.size || !loginContext.qq) return;
+          if (!cookie || !/(^|\.)qq\.com$/i.test(String(cookie.domain || '').replace(/^\./, ''))) return;
+          clearTicketRefresh();
+          ticketRefreshTimer = setTimeout(() => {
+            ticketRefreshTimer = null;
+            if (roleActive && !guest.isDestroyed() && !loginContext.revoked && !loginContext.unverified.size && loginContext.qq) {
+              officialSessions.captureTicket(loginContext, guest.session, loginContext.qq);
+            }
+          }, 1500);
+          ticketRefreshTimer.unref?.();
+        };
+        guest.session.cookies.on('changed', onCookieChanged);
+        guest.once('destroyed', () => guest.session?.cookies?.removeListener?.('changed', onCookieChanged));
+      }
       attachLoginMemory(guest, (qq, zone, name, matched, route) => officialSessions.confirm(loginContext, qq, zone, name, matched, guest, route), log, {
         confirmLogin: () => { const controller = visibilityControllers.get(guest); return !!controller && !loginContext.revoked && controller.hasPlayerModel(); },
+        onLoginSaved: () => {
+          if (loginContext.remembered && !loginContext.switchingZone && !loginContext.revoked && loginContext.qq) {
+            officialSessions.captureTicket(loginContext, guest.session, loginContext.qq);
+          }
+        },
         onRoleReset: () => {
           if (roleActive) log(loginContext.unverified.has(guest) ?
             '角色会话：等待重新确认' : '角色会话：游戏内页重置');
@@ -1087,7 +1123,15 @@ function start({ app, paths, settings, resource }) {
       if ((accountId || target) && !card) throw new Error('账号卡不存在');
       const entry = settings.get('gameEntry') === 'qqgame' ? QQGAME : OFFICIAL;
       const loginMode = mode === undefined && settings.get('rememberOfficialLogin') ? 'remember' : mode;
-      return officialSessions.prepare(win, tabId, card, destination || card, loginMode, entry, requestSerial);
+      const plan = officialSessions.prepare(win, tabId, card, destination || card, loginMode, entry, requestSerial);
+      if (!plan.chooseLogin) {
+        await officialSessions.restoreTicket(win, tabId);
+        if (win.isDestroyed() || hostGeneration.get(win) !== generation) {
+          officialSessions.cancel(win, tabId);
+          throw new Error('游戏窗口已关闭或重新加载');
+        }
+      }
+      return plan;
     });
     on('cancel-account-tab', (event, tabId) => officialSessions.cancel(BrowserWindow.fromWebContents(event.sender), tabId));
     handle('refresh-game', require('./session-refresh').createRefreshHandler({
@@ -1231,6 +1275,7 @@ function start({ app, paths, settings, resource }) {
   let quitting = false;
   app.on('before-quit', () => {
     quitting = true;
+    officialSessions?.disarmForQuit();
     audioVolume.stop();
     if(scheduler)scheduler.stop();if (speed) speed.stop(); if (videoCache) videoCache.stop();
   });

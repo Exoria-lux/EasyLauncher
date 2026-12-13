@@ -1,7 +1,7 @@
 'use strict';
 const { OFFICIAL, QQGAME } = require('./game-runtime');
 const crypto = require('crypto');
-const { normalizeUin, isQQGameHall } = require('./credentials');
+const { normalizeUin, isQQGameHall, captureSessionTicket, applySessionTicket } = require('./credentials');
 const { clearGameSessionStorage } = require('./game-partitions');
 
 class OfficialSessions {
@@ -80,6 +80,7 @@ class OfficialSessions {
       partition = (remembered ? 'persist:official-' : 'guest-') + suffix;
     }
     let ctx = this.live.get(partition);
+    const isFirstTab = !ctx;
     if (!ctx) {
       // Arm recovery before Chromium can change the profile. A clean last close disarms it.
       if (remembered) this.accounts.queuePartition(partition);
@@ -104,10 +105,80 @@ class OfficialSessions {
       if (route?.connect !== undefined) game.searchParams.set('iUseQQConnect', route.connect);
       url = game.href;
     }
-    plans.set(tabId, { ctx, url, fallback: url !== entry ? entry : null, started: false });
+    const ticketSource = switchingZone ? origin : (partition === role?.browserPartition ? role : null);
+    const ticket = isFirstTab && remembered && mode !== 'temporary' ? ticketSource?.sessionTicket || null : null;
+    plans.set(tabId, { ctx, url, fallback: url !== entry ? entry : null, started: false, ticket, ticketQq: ticket ? qq : '' });
     this.plans.set(owner, plans);
     ctx.uses++;
     return { partition, url, entry };
+  }
+
+  async restoreTicket(owner, tabId) {
+    const plan = this.plans.get(owner)?.get(tabId);
+    if (!plan || !plan.ticket || !plan.ticketQq || plan.ctx.revoked || this.pendingUnlinks.has(plan.ctx.partition)) return false;
+    const { ticket, ticketQq, ctx } = plan;
+    plan.ticket = null;
+    ctx.uses++;
+    try {
+      const alive = () => !ctx.revoked && this.live.get(ctx.partition) === ctx && !this.pendingUnlinks.has(ctx.partition) &&
+        this.plans.get(owner)?.get(tabId) === plan;
+      return await applySessionTicket(this.fromPartition(ctx.partition), ticket, ticketQq, Date.now() / 1000, alive);
+    } catch (_) {
+      this.log('恢复已保存的会话票据失败');
+      return false;
+    } finally {
+      await this.release(ctx);
+    }
+  }
+
+  async captureTicket(ctx, ses, qq) {
+    qq = normalizeUin(qq);
+    if (!qq || !ctx || !ctx.remembered || ctx.switchingZone || ctx.revoked || ctx.unverified.size || !ses?.cookies?.get) return false;
+    if (this.live.get(ctx.partition) !== ctx || this.pendingUnlinks.has(ctx.partition)) return false;
+    try {
+      const cookies = await ses.cookies.get({});
+      if (ctx.revoked || ctx.unverified.size || ctx.qq !== qq || this.live.get(ctx.partition) !== ctx ||
+          this.pendingUnlinks.has(ctx.partition)) return false;
+      const ticket = captureSessionTicket(qq, cookies);
+      if (!ticket) return false;
+      return this.accounts.saveSessionTicket(qq, ctx.zone, ctx.partition, ticket);
+    } catch (_) {
+      this.log('保存会话登录票据失败');
+      return false;
+    }
+  }
+
+  async clearStaleTicket(ctx, ses) {
+    if (ctx?.remembered && !ctx.switchingZone && ctx.qq && ctx.zone) {
+      try { this.accounts.saveSessionTicket(ctx.qq, ctx.zone, ctx.partition, null); }
+      catch (_) { this.log('清理失效会话票据失败'); }
+    }
+    if (!ses?.cookies?.get || !ses?.cookies?.remove) return;
+    try {
+      for (const cookie of await ses.cookies.get({})) {
+        const host = String(cookie.domain || '').replace(/^\./, '');
+        if (!/^(?:game\.)?huoying\.qq\.com$/i.test(host)) continue;
+        if (!['skey', 'p_skey', 'access_token', 'openid', 'openkey', 'pfkey'].includes(cookie.name)) continue;
+        const cookiePath = typeof cookie.path === 'string' && cookie.path.startsWith('/') ? cookie.path : '/';
+        await ses.cookies.remove((cookie.secure ? 'https://' : 'http://') + host + cookiePath, cookie.name);
+      }
+    } catch (_) { /* Fallback navigation proceeds even if stale cookie removal fails. */ }
+  }
+
+  disarmForQuit() {
+    const clean = [];
+    for (const ctx of this.live.values()) {
+      if (ctx.remembered && !ctx.revoked && !ctx.unverified.size && !this.pendingUnlinks.has(ctx.partition) &&
+          this.accounts.items.some(card => card.browserPartition === ctx.partition)) {
+        clean.push(ctx.partition);
+      }
+    }
+    if (!clean.length) return;
+    try {
+      this.accounts.acknowledgeClears(clean);
+    } catch (_) {
+      this.log('退出前保存浏览器会话状态失败');
+    }
   }
 
   authorize(owner, partition, url) {

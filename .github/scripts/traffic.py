@@ -19,86 +19,94 @@ def daily_csv(rows, metric, unique_column):
     return output.getvalue()
 
 
-def metric_panel(rows, title, color, offset, first, last):
-    total = sum(count for count, _ in rows.values())
-    week = [rows.get(last - timedelta(days=n)) for n in reversed(range(7))]
-    weekly = sum(item[0] for item in week if item)
-    week_label = f"近 7 日新增 {weekly:,}" if all(week) else "近 7 日记录不完整"
-    parts = [f'''<g transform="translate({offset},0)">
-      <rect x="1" y="1" width="438" height="326" rx="14" fill="white" stroke="#d5dee7"/>
-      <rect x="23" y="24" width="5" height="18" rx="2" fill="{color}"/>
-      <text x="38" y="39" class="label">{title}</text>
-      <text x="24" y="91" class="total">{total:,}</text>
-      <text x="413" y="85" text-anchor="end" class="label" fill="{color}">{week_label}</text>''']
-    # Calendar coordinates preserve gaps if collection ever stops for more than 14 days.
-    left, right, bottom, height = 46, 408, 212, 93
-    scale = max(total, 1)
-    for tick in sorted({0, scale // 2, scale}):
-        y = bottom - height * tick / scale
-        parts.append(f'<path d="M{left} {y} H{right}" stroke="#e4e9ed"/><text x="36" y="{y+4}" text-anchor="end" class="tick">{tick}</text>')
-    running = 0
-    previous = None
-    for day, (count, _) in rows.items():
-        running += count
-        x = left + (right-left) * (day-first).days / max(1, (last-first).days)
-        y = bottom - height * running / scale
-        if previous and day - previous == timedelta(days=1):
-            parts.append(f'<path d="M{prev_x:.2f} {prev_y:.2f} H{x:.2f} V{y:.2f}" fill="none" stroke="{color}" stroke-width="3" stroke-linejoin="round"/>')
+def sparkline(rows, last, color, grad_id):
+    # Daily counts, excluding the current UTC day (which is provisional).
+    days = [last - timedelta(days=n) for n in range(14, 0, -1)]
+    values = [rows.get(day) for day in days]
+    known = [value[0] for value in values if value is not None]
+    if not known:
+        return '<text x="0" y="108" class="muted small">尚无完整日数据</text>'
+    scale = max(max(known), 1)
+    y_base, y_span, width = 122.0, 36.0, 220.0
+    runs, current = [], []
+    for i, value in enumerate(values):
+        if value is None:
+            if current:
+                runs.append(current)
+                current = []
+            continue
+        x = i * width / 13.0
+        y = y_base - y_span * value[0] / scale
+        current.append((x, y))
+    if current:
+        runs.append(current)
+    parts = [f'<line x1="0" y1="{y_base:.0f}" x2="{width:.0f}" y2="{y_base:.0f}" stroke="var(--grid)" stroke-dasharray="2 3"/>']
+    for run in runs:
+        if len(run) >= 2:
+            line = " ".join(f"{'M' if idx == 0 else 'L'}{x:.2f} {y:.2f}" for idx, (x, y) in enumerate(run))
+            area = f"M{run[0][0]:.2f} {y_base:.2f} " + " ".join(f"L{x:.2f} {y:.2f}" for x, y in run) + f" L{run[-1][0]:.2f} {y_base:.2f} Z"
+            parts.append(f'<path d="{area}" fill="url(#{grad_id})" stroke="none"/>')
+            parts.append(f'<path d="{line}" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>')
         else:
+            x, y = run[0]
             parts.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="2.5" fill="{color}"/>')
-        previous, prev_x, prev_y = day, x, y
-    parts.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="4" fill="{color}" stroke="white" stroke-width="1.5"/>')
-    parts.append(f'<text x="{left}" y="235" class="tick">{first}</text><text x="{right}" y="235" text-anchor="end" class="tick">{last}</text>')
-    parts.append('<path d="M24 251 H414" stroke="#e4e9ed"/><text x="24" y="276" class="tick">每日新增</text>')
-    for index, item in enumerate(week):
-        day = last - timedelta(days=6-index)
-        x = 110 + 48 * index
-        count = item[0] if item else "–"
-        parts.append(f'<text x="{x}" y="276" text-anchor="middle" class="tick">{day:%m/%d}</text><text x="{x}" y="303" text-anchor="middle" font-size="18" font-weight="600" fill="{color}">{count}</text>')
-    return "".join(parts) + "</g>"
+    lx, ly = runs[-1][-1]
+    parts.append(f'<circle cx="{lx:.2f}" cy="{ly:.2f}" r="5.5" fill="{color}" fill-opacity="0.18"/>')
+    parts.append(f'<circle cx="{lx:.2f}" cy="{ly:.2f}" r="3" fill="{color}" stroke="var(--bg)" stroke-width="1.5"/>')
+    return "".join(parts)
 
 
 def traffic_chart(clones, views, downloads, updated, as_of):
-    first = min(min(clones), min(views))
-    last = max(max(clones), max(views))
-    panels = metric_panel(clones, "累计克隆次数", "#007b70", 0, first, last)
-    panels += metric_panel(views, "累计页面浏览量", "#465db2", 456, first, last)
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 896 406" role="img">
-<title>已记录的克隆次数与浏览量，{first} 至 {last} UTC</title>
-<style>text{{font-family:Inter,"Noto Sans CJK SC","Microsoft YaHei",sans-serif}} .label{{font-size:17px;font-weight:600}} .total{{font-size:50px;font-weight:700}} .tick{{font-size:13px;fill:#516276}}</style>
-<g fill="#192f45">{panels}</g>
-{download_footer(downloads, updated, as_of)}
+    cutoff = date.fromisoformat(as_of) if as_of else None
+    status = f"流量数据截至 {as_of} UTC" if as_of else "尚未采集克隆和浏览数据"
+    cards = []
+    for offset, title, rows, color, grad_id in [
+        (28, "累计克隆", clones, "var(--green)", "grad-green"),
+        (296, "累计浏览", views, "var(--blue)", "grad-blue"),
+    ]:
+        total = f"{sum(count for count, _ in rows.values()):,}" if rows else "—"
+        trend = sparkline(rows, cutoff, color, grad_id) if rows and cutoff else '<text x="0" y="108" class="muted small">暂无数据</text>'
+        cards.append(f'''<g transform="translate({offset},0)">
+<circle cx="4.5" cy="27.5" r="4" fill="{color}"/>
+<text x="15" y="32" class="label muted">{title}</text>
+<text x="0" y="71" class="number">{total}</text>
+{trend}
+<text x="0" y="142" class="small muted">近 14 个完整 UTC 日 · 每日趋势</text>
+</g>''')
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="824" height="196" viewBox="0 0 824 196" role="img">
+<title>仓库累计克隆、浏览与补丁下载次数；折线为最近 14 个完整 UTC 日每日次数</title>
+<defs>
+<linearGradient id="grad-green" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--green)" stop-opacity="0.22"/><stop offset="100%" stop-color="var(--green)" stop-opacity="0"/></linearGradient>
+<linearGradient id="grad-blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--blue)" stop-opacity="0.22"/><stop offset="100%" stop-color="var(--blue)" stop-opacity="0"/></linearGradient>
+</defs>
+<style>
+svg{{--bg:#ffffff;--card:#f6f8fa;--fg:#1f2328;--muted:#656d76;--border:#d0d7de;--divider:#e5e8ec;--grid:#eaeef2;--green:#1a7f37;--blue:#0969da;--purple:#8250df}}
+@media(prefers-color-scheme:dark){{svg{{--bg:#0d1117;--card:#161b22;--fg:#e6edf3;--muted:#8b949e;--border:#30363d;--divider:#21262d;--grid:#21262d;--green:#3fb950;--blue:#58a6ff;--purple:#a371f7}}}}
+text{{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;fill:var(--fg)}}
+.label{{font-size:13px;font-weight:600}} .number{{font-size:32px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-0.02em}}
+.muted{{fill:var(--muted)}} .small{{font-size:11.5px}} .pill-text{{font-size:11.5px;font-weight:500;fill:var(--fg);opacity:0.85}}
+</style>
+<rect x=".5" y=".5" width="823" height="195" rx="10" fill="var(--bg)" stroke="var(--border)"/>
+<path d="M272 24V146 M540 24V146 M28 158H796" stroke="var(--divider)" fill="none"/>
+{"".join(cards)}
+<g transform="translate(564,0)">
+<circle cx="4.5" cy="27.5" r="4" fill="var(--purple)"/>
+<text x="15" y="32" class="label muted">补丁下载</text>
+<text x="0" y="71" class="number">{downloads:,}</text>
+<rect x="0" y="92" width="138" height="26" rx="13" fill="var(--card)" stroke="var(--divider)"/>
+<path d="M16 100v7m0 0-3-3m3 3 3-3M12 110h8" fill="none" stroke="var(--purple)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="29" y="109" class="pill-text">Release 补丁累计</text>
+<text x="0" y="142" class="small muted">按补丁附件累计 · 含重复下载</text>
+</g>
+<text x="28" y="180" class="small muted">{status}</text>
+<text x="796" y="180" text-anchor="end" class="small muted">报告更新 {updated} UTC</text>
 </svg>
 '''
 
 
-def download_footer(downloads, updated, as_of):
-    status = f"流量数据截至 {as_of} UTC" if as_of else "尚未采集克隆和浏览数据"
-    return f'''<g transform="translate(0,340)">
-    <rect x="1" y="1" width="894" height="64" rx="12" fill="white" stroke="#d5dee7"/>
-    <text x="24" y="28" font-size="15" font-weight="600" fill="#192f45">补丁累计下载</text>
-    <text x="24" y="51" font-size="22" font-weight="700" fill="#192f45">{downloads:,} 次</text>
-    <text x="870" y="27" text-anchor="end" class="tick">{status}</text>
-    <text x="870" y="48" text-anchor="end" class="tick">报告更新 {updated} UTC · 不代表独立用户数</text>
-    </g>'''
-
-
 def unavailable_chart(downloads, updated):
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 896 406" role="img">
-    <title>仓库流量尚未采集，已记录补丁下载量</title>
-    <style>text{{font-family:Inter,"Noto Sans CJK SC","Microsoft YaHei",sans-serif}} .tick{{font-size:13px;fill:#516276}}</style>
-    <rect x="1" y="1" width="438" height="326" rx="14" fill="white" stroke="#d5dee7"/>
-    <rect x="457" y="1" width="438" height="326" rx="14" fill="white" stroke="#d5dee7"/>
-    <g fill="#192f45" text-anchor="middle">
-    <text x="220" y="80" font-size="22" font-weight="600">累计克隆次数</text>
-    <text x="676" y="80" font-size="22" font-weight="600">累计页面浏览量</text>
-    <text x="220" y="175" font-size="40">—</text>
-    <text x="676" y="175" font-size="40">—</text>
-    <text x="220" y="235" class="tick">等待 GitHub Traffic 数据</text>
-    <text x="676" y="235" class="tick">等待 GitHub Traffic 数据</text>
-    </g>
-    {download_footer(downloads, updated, None)}
-    </svg>'''
+    return traffic_chart({}, {}, downloads, updated, None)
+
 
 def update(data, releases, today, created, snapshots):
     assets = data.setdefault("assets", {})
@@ -145,7 +153,7 @@ def update(data, releases, today, created, snapshots):
             lines.append(f"\n归档期累计克隆 {sum(v[0] for v in series[0].values()):,} 次，浏览 {sum(v[0] for v in series[1].values()):,} 次。")
             files["traffic.svg"] = traffic_chart(*series, downloads, today, data["as_of"])
             lines += ["", "![归档期累计及每日新增](traffic.svg)", "",
-                      "曲线只统计已记录日期，最后一天为暂计。去重数不能按日相加。"]
+                      "折线为最近 14 个完整 UTC 日的每日次数，缺失日期不连线；累计数字包含当日暂计。去重数不能按日相加。"]
     if "traffic.svg" not in files:
         files["traffic.svg"] = unavailable_chart(downloads, today)
         lines += ["", "![归档期累计及每日新增](traffic.svg)"]

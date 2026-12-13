@@ -854,3 +854,13 @@
 .activity-guide button{margin:8px 0;padding:6px 12px;border-radius:6px}
 .activity-guide button:disabled{opacity:.55}
 .activity-guide small{display:block}
+
+.activity-view fieldset{max-width:900px;min-width:0}
+.activity-boss-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px;align-items:start}
+.activity-boss{padding:18px;border:1px solid var(--border);border-radius:12px;background:var(--bg1);line-height:1.55}
+.activity-boss h3{margin:0 0 4px}
+.activity-boss small{display:block;margin:6px 0}
+.activity-boss .activity-auto{width:100%;margin:12px 0 8px}
+.activity-boss .activity-guide{margin:10px 0 0}
+.activity-boss .activity-guide button{background:var(--bg2);color:var(--text)}
+.activity-boss .activity-hint{min-height:3.1em}

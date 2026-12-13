@@ -705,7 +705,7 @@ function start({ app, paths, settings, resource }) {
       const guest=[...(guests.get(win)||[])].find(item=>item.id===id&&!item.isDestroyed());
       if(!guest)throw Error('请先选择游戏标签');
       if(options.action==='stop'){rounds.cancel(guest);return;}
-      if(!settings.get('operationRecording'))throw Error('请先在辅助功能开启鼠标记忆');
+      if(options.action!=='auto'&&!settings.get('operationRecording'))throw Error('请先在辅助功能开启鼠标记忆');
       const controller=visibilityControllers.get(guest);
       const binding=activities.bindings.get(controller);
       const {action,kind,token}=options;
@@ -720,16 +720,30 @@ function start({ app, paths, settings, resource }) {
       const notify=message=>{
         if(!win.isDestroyed())win.webContents.send('activity-round-status',id,message);
       };
+      const cancelBattle=()=>rounds.cancel(guest);
       try{
+        if(action==='auto')win.on('resize',cancelBattle);
         const result=await rounds.run({guest,controller,binding,service,valid,action,kind,notify});
         notify(result);
       }catch(error){notify(error.message);}
+      finally{win.removeListener('resize',cancelBattle);}
     });
-    handle('timed-activities',(event,id,payload)=>{
+    handle('timed-activities',async(event,id,payload)=>{
       const win=BrowserWindow.fromWebContents(event.sender);
       if(!games.has(win))throw Error('请在游戏窗口操作');
       const guest=[...(guests.get(win)||[])].find(item=>item.id===id&&!item.isDestroyed());
-      return activities.state(visibilityControllers.get(guest),payload);
+      const controller=visibilityControllers.get(guest);
+      if(payload?.scan===true){
+        const binding=activities.bindings.get(controller);
+        const valid=()=>binding&&activities.bindings.get(controller)===binding&&
+          !guest.isDestroyed()&&activeGuest()===id&&controller.hasAuthenticatedPlayer();
+        const date=activities.state(controller).value.beastDate;
+        const seen=await require('./visible-beast').scanBeast(guest,valid).catch(()=>false);
+        if(!valid())throw Error('请保持原角色在前台，重新打开活动页');
+        if(seen)activities.markBeast(controller,date);
+        return activities.state(controller);
+      }
+      return activities.state(controller,payload);
     });
     handle('daily-queue', async (event, action, id, payload) => {
       if (!settings.get('dailyTasks') && !['state','stop'].includes(action)) throw new Error('自动日常未开启');

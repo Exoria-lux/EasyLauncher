@@ -162,3 +162,11 @@ test('resize or zoom during capture cannot replace an earlier tap',async t=>{
   assert.equal(args.service.state(args.guest).mode,'idle');
  }
 });
+
+test('automatic battle requires calibrated dimensions and no recorded taps',async t=>{
+ const {args,runner,sent,file}=mock(t);
+ await assert.rejects(runner.run({...args,action:'auto',notify(){}}),/1440/);
+ assert.equal(fs.existsSync(file),false);
+ assert.deepEqual(sent,[]);
+ assert.equal(runner.jobs.size,0);
+});

@@ -87,13 +87,13 @@ class ActivityRounds {
   for(const job of this.jobs.values())if(!job.valid())job.cancel();
  }
  async run({guest,controller,binding,service,valid,action,kind,notify}){
-  if(!['fox','beast'].includes(kind)||!['enter','leave','once','native'].includes(action)||
+  if(!['fox','beast'].includes(kind)||!['enter','leave','once','native','auto'].includes(action)||
     (action==='native'&&kind!=='fox'))throw Error('活动操作无效');
   if(this.jobs.has(guest)||service.state(guest).mode!=='idle')throw Error('请先停止当前录制或回放');
   const key=createHash('sha256').update(binding.key).digest('hex')+'-'+kind;
-  const pair=this.library()[key]||{};
+  const pair=action==='auto'?{}:this.library()[key]||{};
   const start=now();
-  const limit=action==='enter'||action==='leave'?20000:48000;
+  const limit=action==='auto'?165000:action==='enter'||action==='leave'?20000:48000;
   let abort;
   const cancelled=new Promise((_,reject)=>{abort=reject;});
   let stopped=false;
@@ -118,6 +118,28 @@ class ActivityRounds {
    return s;
   };
   const task=async()=>{
+   if(action==='auto'){
+    if(kind==='fox'){
+     const bj=new Date(Date.now()+28800000);
+     if(bj.getUTCDay()!==4||bj.getUTCHours()!==20||bj.getUTCMinutes()<19)
+      throw Error('九尾实验功能仅在北京时间周四 20:19 至 20:59 可启动');
+    }
+    const {autoBattle,capture}=require('./activity-battle');
+    const viewport=await guest.executeJavaScript('({width: innerWidth, height: innerHeight})');
+    if(viewport.width!==1440||viewport.height!==810)throw Error('仅支持 1440 × 810 游戏画面');
+    const scale=guest.getZoomFactor();
+    if(scale!==1)throw Error('请先恢复游戏默认缩放');
+    const stable=()=>{
+     check();
+     if(guest.getZoomFactor()!==scale)throw Error('请保持游戏画面 1440 × 810，默认缩放');
+    };
+    return autoBattle({kind,read,check:stable,sleep,now,notify,frame:()=>capture(guest),
+     click(x,y){
+      stable();
+      for(const type of ['mouseDown','mouseUp'])guest.sendInputEvent({type,x,y,button:'left',clickCount:1});
+      guest.sendInputEvent({type:'mouseMove',x:776,y:449});
+     }});
+   }
    const state=await read();
    if(!Number.isInteger(state.contextId))throw Error('无法识别当前游戏页面');
    const size=()=>guest.executeJavaScript('({width: innerWidth, height: innerHeight})');

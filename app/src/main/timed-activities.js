@@ -27,7 +27,25 @@ function validate(value){
  const count=value.beastDate===today?value.beastCount:0;
  if(![0,1,2].includes(count))throw Error('通灵兽次数无效');
  const foxDone=value.beastDate===today && value.foxDone===true;
- return {...result,beastDate:today,beastCount:count,foxDone};
+ if(result.fox){result.fox='20:10';result.foxDays=[4];}
+ const beastAuto=value.beastAuto===true;
+ if(beastAuto)result.beast='';
+ return {...result,beastAuto,beastDate:today,beastCount:count,foxDone};
+}
+function reminders(value,now,seen){
+ const entries=[];
+ for(const k of ['war','cross','beast']){
+  if(value[k])entries.push([k,nextReminder(now,value[k],value[k+'Days']),labels[k]]);
+ }
+ if(value.fox){
+  entries.push(['fox',nextReminder(now,'20:10',[4]),'九尾入侵 · 进场']);
+  entries.push(['fox',nextReminder(now,'20:20',[4]),'九尾入侵 · 开战']);
+ }
+ if(value.beastAuto&&seen===beijingDate(now)){
+  const due=nextReminder(now,'18:00');
+  if(beijingDate(due)===seen)entries.push(['beast',due,'组织通灵兽 · 抓捕']);
+ }
+ return entries;
 }
 function nextReminder(now,time,days=weekdays){
  const [hour,minute]=time.split(':').map(Number);
@@ -41,7 +59,7 @@ function nextReminder(now,time,days=weekdays){
 }
 class Activities{
  constructor(file,legacy){
-  this.file=file;this.legacy=legacy;this.roles=null;this.bindings=new Map();this.results=new Map();
+  this.file=file;this.legacy=legacy;this.roles=null;this.bindings=new Map();this.results=new Map();this.seen=new Map();
  }
  read(key){
   if(!this.roles){
@@ -75,6 +93,12 @@ class Activities{
     this.apply(controller,binding,this.read(binding.key));
   }
  }
+ markBeast(controller,date){
+  const binding=this.bindings.get(controller);
+  if(!binding||date!==beijingDate(Date.now()))return;
+  this.seen.set(binding.key,date);
+  for(const b of this.bindings.values())if(b.key===binding.key)b.arm?.();
+ }
  apply(controller,binding,value){
   binding.token=randomBytes(16).toString('hex');
   const previous=binding.value;
@@ -90,16 +114,17 @@ class Activities{
   const arm=()=>{
    clearTimeout(binding.timer);
    const now=Date.now();
-   const entries=Object.keys(labels).filter(k=>value[k]).map(k=>[k,nextReminder(now,value[k],value[k+'Days'])]);
+   const entries=reminders(value,now,this.seen.get(binding.key));
    if(!entries.length)return;
    const due=Math.min(...entries.map(([,t])=>t));
    binding.timer=setTimeout(()=>{
     if(this.bindings.get(controller)!==binding)return;
     if(controller.hasAuthenticatedPlayer()&&Date.now()>=due&&Date.now()-due<60000)
-     binding.notify(entries.filter(([,t])=>t===due).map(([k])=>labels[k]).join('、'));
+     binding.notify(entries.filter(([,t])=>t===due).map(([, ,label])=>label).join('、'));
     arm();
    },due-now);
   };
+  binding.arm=arm;
   arm();
  }
  state(controller,payload){
@@ -129,8 +154,10 @@ class Activities{
    windows[kind]={start:w.start,end:w.end,finished:controller.fairyActivity.completed.has(w.key)};
   }
   const nextAt={};
-  for(const key of ['beast','fox'])if(value[key])nextAt[key]=nextReminder(now,value[key],value[key+'Days']);
-  return {token:binding.token,value,windows,nextAt};
+  for(const [kind,time] of reminders(value,now,this.seen.get(key))){
+   if(!nextAt[kind]||nextAt[kind]>time)nextAt[kind]=time;
+  }
+  return {token:binding.token,value,windows,nextAt,beastSeen:this.seen.get(key)===value.beastDate};
  }
 }
-module.exports={Activities,nextReminder,validate};
+module.exports={Activities,nextReminder,validate,reminders};

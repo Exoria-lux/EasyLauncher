@@ -117,3 +117,18 @@ test('reward confirmation is scoped to role and day, capped and safe against ret
  assert.equal(a.state(c).value.foxDone,false);
  assert.throws(()=>a.state(c,first),/变化/);
 });
+
+test('visible beast observation is scoped to the current role and Beijing date',t=>{
+ const a=new Activities('',()=>false);
+ const c={fairyActivity:{stop(){}},hasAuthenticatedPlayer:()=>true,updateFairyActivity(){}};
+ t.after(()=>a.release(c));
+ a.bind(c,'one');
+ a.markBeast(c,'2000-01-01');
+ assert.equal(a.state(c).beastSeen,false);
+ a.markBeast(c,a.state(c).value.beastDate);
+ assert.equal(a.state(c).beastSeen,true);
+ a.bind(c,'two');
+ assert.equal(a.state(c).beastSeen,false);
+ a.bind(c,'one');
+ assert.equal(a.state(c).beastSeen,true);
+});

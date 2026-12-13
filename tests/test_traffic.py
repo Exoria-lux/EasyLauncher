@@ -81,7 +81,7 @@ class Traffic(unittest.TestCase):
         chart = report["traffic.svg"]
         ElementTree.fromstring(chart)
         self.assertIn("尚未采集克隆和浏览数据", chart)
-        self.assertIn("12 次", chart)
+        self.assertIn(">12<", chart)
         self.assertNotIn("clones", data)
         self.assertNotIn("views", data)
         self.assertNotIn("clones.csv", report)
@@ -119,6 +119,31 @@ class Traffic(unittest.TestCase):
                     restore(lambda _: '{"workflow_runs":[]}')
             finally:
                 os.chdir(old)
+
+
+    def test_compact_chart_uses_completed_days_and_preserves_gaps(self):
+        from xml.etree import ElementTree
+        from datetime import timedelta
+        today = date(2026, 12, 12)
+        chart_fn = update.__globals__["traffic_chart"]
+        rows = {today - timedelta(days=4): [10, 2],
+                today - timedelta(days=3): [20, 3],
+                today - timedelta(days=1): [30, 4],
+                today: [999, 5]}
+        chart = chart_fn(rows, rows, 16, today, str(today))
+        root = ElementTree.fromstring(chart)
+        self.assertEqual(root.attrib["viewBox"], "0 0 824 196")
+        self.assertIn("1,059", chart)
+        self.assertIn(">16<", chart)
+        self.assertIn("prefers-color-scheme:dark", chart)
+        ns = {"s": "http://www.w3.org/2000/svg"}
+        # Two contiguous segments (days -4..-3) per series; the gap at day -2
+        # isolates day -1 as a standalone terminal point, and today's provisional
+        # count does not affect the sparkline peak (y = 86.00).
+        segments = [p for p in root.findall(".//s:path", ns)
+                    if p.attrib.get("stroke-width") == "2"]
+        self.assertEqual(len(segments), 2)
+        self.assertTrue(any(c.attrib["cy"] == "86.00" and c.attrib["r"] == "3" for c in root.findall(".//s:circle", ns)))
 
 
 if __name__=='__main__':

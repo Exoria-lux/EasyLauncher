@@ -39,6 +39,7 @@ package {
         private static var greeted:String = "";
         private static var probed:Boolean;
         private static var missed:int;
+        private static var rowNegative:Boolean;
 
         public static function install():void {
             if (!ExternalInterface.available) return;
@@ -219,6 +220,21 @@ package {
             var gain:TextField = row.getChildByName("add_tf") as TextField;
             var value:String = format(total);
             if (gain && gain.text != value) gain.text = value;
+            var negative:Boolean = total < 0;
+            if (gain && negative != rowNegative) {
+                // The game colours the gain column by sign at runtime, so follow the
+                // source row's current style when the running total crosses zero.
+                rowNegative = negative;
+                var source:TextField = gainSource(host);
+                if (source) {
+                    var style:TextFormat = source.getTextFormat();
+                    if (style) {
+                        gain.defaultTextFormat = style;
+                        gain.setTextFormat(style);
+                    }
+                    gain.filters = source.filters;
+                }
+            }
         }
 
         private static function format(sum:int):String {
@@ -257,6 +273,7 @@ package {
             var timeSrc:TextField = firstNamed(host, "time_tf");
             var addSrc:TextField = gainSource(host);
             if (!timeSrc || !addSrc) return null;
+            rowNegative = total < 0;
             var row:DisplayObjectContainer = new Sprite();
             var label:TextField = cloneField(timeSrc, LABEL);
             label.name = "time_tf";

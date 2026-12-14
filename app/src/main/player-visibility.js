@@ -55,6 +55,10 @@ function applyVisibility(hosts, watchPotions = false, fragmentDetails = true, sk
   if (!hosts.includes(location.hostname)) return [];
   const key = '__easyLauncherVisibility1';
   const state = window[key] || (window[key] = { fragments: new WeakMap(), skillScroll: new WeakMap(), combatChange: new WeakMap(), gameFrameRate: new WeakMap(), combatPower: null });
+  if (!combatChangeDetails && state.combatPower) {
+    try { state.combatPower.easyCombatPower('stop', ''); } catch (_) {}
+    state.combatPower = null;
+  }
   const results = [];
   let ready = false, settled = true;
   for (const movie of document.querySelectorAll('object,embed')) {

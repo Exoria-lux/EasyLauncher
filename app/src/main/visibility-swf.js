@@ -26,6 +26,7 @@ const teamBridge = require('./team-rounds-bridge').fixedRoundBridge(
   fs.readFileSync(path.join(__dirname, '../flash/team-dungeon.abc')));
 const fairyBridge = fs.readFileSync(path.join(__dirname, '../flash/fairy-activity.abc'));
 const festivalBridge = fs.readFileSync(path.join(__dirname, '../flash/festival-gifts.abc'));
+const chatCollapseBridge = Buffer.from(require('./chat-collapse-bridge.json').abc, 'base64');
 function isEntryResource(value) {
   try {
     const url = new URL(value);
@@ -79,6 +80,7 @@ function injectBridge(movie, payload = bridge) {
   const boss = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.bossActivity\0'),
     Buffer.from(require('./boss-adapter.json').abc, 'base64')]));
   const fairy = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.fairy\0'), fairyBridge]));
+  const chatCollapse = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.chatCollapse\0'), chatCollapseBridge]));
   const festival = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.festivalGifts\0'), festivalBridge]));
   const fragments = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.fragments\0'), fragmentBridge]));
   const skillScroll = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.skillTooltipScroll\0'), skillScrollBridge]));
@@ -94,7 +96,7 @@ function injectBridge(movie, payload = bridge) {
   const escort = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.escort\0'), escortBridge]));
   const wanted = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.wanted\0'), wantedBridge]));
   const replay = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.battleReplay\0'), replayBridge]));
-  const patched = Buffer.concat([body.subarray(0, insertAt), replay, escort, wanted, befall, ranked, shop, doubleArena, arena, survival, quiz, team, sealed, boss, gvg, fairy, festival, fragments, skillScroll, movement, abc, body.subarray(insertAt)]);
+  const patched = Buffer.concat([body.subarray(0, insertAt), replay, escort, wanted, befall, ranked, shop, doubleArena, arena, survival, quiz, team, sealed, boss, gvg, fairy, festival, fragments, skillScroll, movement, chatCollapse, abc, body.subarray(insertAt)]);
   const header = Buffer.from(movie.subarray(0, 8)); header.writeUInt32LE(patched.length + 8, 4);
   return Buffer.concat([header, signature === 'CWS' ? zlib.deflateSync(patched) : patched]);
 }

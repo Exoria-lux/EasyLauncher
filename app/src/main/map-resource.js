@@ -2,22 +2,26 @@
 const fs = require('fs');
 const path = require('path');
 
-// 辉夜版地图美化：复用 visibility-resource 的 CDP Fetch Response 拦截通道，
+// 地图美化：复用 visibility-resource 的 CDP Fetch Response 拦截通道，
 // 在 Response 阶段把地图图片响应体替换为本地图。URL 不变 → 无混合内容 → 不黑屏。
 // 本模块只负责：识别地图 URL、扫描本地素材、返回替换图；不自行调用 Fetch.enable。
 
-// 与 visibility-resource 共用一次 Fetch.enable 的 URL patterns（国服 + 外服）。
-// 写法与现有 swf pattern 一致：*:// 兼容 http/https，末尾 * 允许 ?v=xxx 版本参数。
-const MAP_PATTERNS = [
-  '*://res.huoying.qq.com/*/assets/battle/scene/*.jpg*',
-  '*://res.huoying.qq.com/*/assets/battle/enchantment/*.jpg*',
-  '*://res.huoying.qq.com/*/assets/battle/mapenchant/*.jpg*',
-  '*://*.oasgames.com/*/assets/battle/scene/*.jpg*',
-  '*://*.oasgames.com/*/assets/battle/enchantment/*.jpg*',
-  '*://*.oasgames.com/*/assets/battle/mapenchant/*.jpg*',
-];
+// 地图图片响应上限：单独设置，避免大图被 SWF 的 MAX_MOVIE 上限挡住而不替换。
+const MAP_IMAGE_MAX = 8 * 1024 * 1024;
 
 const IMG_EXT_RE = /\.(jpg|jpeg|png)$/i;
+
+// 与 visibility-resource 共用一次 Fetch.enable 的 URL patterns。
+// *:// 兼容 http/https；每个资源同时给出「带版本目录」和「根路径」两种形式，
+// 末尾 * 允许 ?v=xxx 版本参数。
+const MAP_PATTERNS = [];
+for (const host of ['res.huoying.qq.com', '*.oasgames.com']) {
+  for (const dir of ['assets/battle/scene/', 'assets/battle/enchantment/', 'assets/battle/mapenchant/']) {
+    for (const ext of ['jpg', 'png']) {
+      MAP_PATTERNS.push(`*://${host}/*/${dir}*.${ext}*`, `*://${host}/${dir}*.${ext}*`);
+    }
+  }
+}
 
 // 每个池：{ files:[路径], byId:Map<文件名去扩展名, 路径> }
 const pools = {
@@ -28,9 +32,11 @@ const pools = {
 let scanned = false;
 let logger = null;
 const seen = new Set(); // 日志去重，避免刷屏
+const SEEN_MAX = 200; // 上限，避免唯一 URL 无限增长
 
 function logOnce(key, msg) {
   if (seen.has(key)) return;
+  if (seen.size >= SEEN_MAX) seen.clear();
   seen.add(key);
   if (logger) logger(msg);
 }
@@ -51,33 +57,37 @@ function isMapResource(url) {
   return !!mapInfo(url);
 }
 
-// 扫描多个目录并合并：按文件名去重，排在后面的目录（用户）覆盖前面的（默认）。
+// 扫描多个目录并合并：dirs 按优先级从低到高排列（靠后的目录覆盖靠前的）。
+// 同名文件直接覆盖；同一资源 ID 的不同扩展名文件，也由高优先级目录胜出。
 function scanPools(dirs) {
-  const byName = new Map(); // 文件名 → 路径；后扫的目录覆盖先扫的
-  for (const dir of dirs) {
-    try {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (!entry.isFile() || !IMG_EXT_RE.test(entry.name)) continue;
-        byName.set(entry.name, path.join(dir, entry.name));
-      }
-    } catch (_) { /* 目录不存在或无权限 → 跳过 */ }
+  const byName = new Map(); // 文件名 → { file, rank }
+  dirs.forEach((dir, rank) => {
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
+    for (const entry of entries) {
+      if (!entry.isFile() || !IMG_EXT_RE.test(entry.name)) continue;
+      byName.set(entry.name, { file: path.join(dir, entry.name), rank });
+    }
+  });
+  const picked = [...byName.values()];
+  const byIdRank = new Map(); // 资源 ID → { file, rank }
+  for (const item of picked) {
+    const id = path.basename(item.file, path.extname(item.file));
+    const prev = byIdRank.get(id);
+    if (!prev || item.rank > prev.rank) byIdRank.set(id, item);
   }
-  const files = [...byName.values()];
-  const byId = new Map();
-  for (const f of files) {
-    const id = path.basename(f, path.extname(f));
-    if (!byId.has(id)) byId.set(id, f); // 先入（用户目录）优先
-  }
-  return { files, byId };
+  return {
+    files: picked.map(item => item.file),
+    byId: new Map([...byIdRank].map(([id, item]) => [id, item.file])),
+  };
 }
 
-// app 启动时调用一次：baseDir 为程序目录（win-unpacked 根，与 data 同级）。
-// 扫描两个位置：build 自带默认（resources/map-resources）+ 用户自定义（根 map-resources，优先）。
+// app 启动时调用一次：baseDir 为程序目录（与 data 目录同级）。
+// 扫描两个位置：随包素材（resources/map-resources）+ 用户自定义（根 map-resources，优先）。
 function initialize(baseDir, log) {
   logger = log || null;
   const userDir = path.join(baseDir, 'map-resources');
   const defaultDir = path.join(baseDir, 'resources', 'map-resources');
-  // 默认在前，用户在后 → 用户同名覆盖默认
   const dirsFor = (cat) => [path.join(defaultDir, cat), path.join(userDir, cat)];
   pools.battle = scanPools(dirsFor('battle'));
   pools.enchantment = scanPools(dirsFor('enchantment'));
@@ -109,7 +119,7 @@ function readFile(file) {
 // 供 visibility-resource.patchResource 调用：
 //   开关关闭 / 无素材 → 返回 null（放行原图）
 //   命中 → 返回本地图 Buffer
-// 优先级：精确匹配（{分类池}/{id}.jpg）→ 分类池随机 → 公共池(all)随机
+// 优先级：精确匹配（{分类池}/{id}）→ 分类池随机 → 公共池(all)随机
 function patchMapImage(bytes, url, enabled) {
   if (!enabled || !enabled('mapBeauty')) return null;
   if (!scanned) return null;
@@ -153,4 +163,4 @@ function patchMapImage(bytes, url, enabled) {
   return null;
 }
 
-module.exports = { MAP_PATTERNS, isMapResource, patchMapImage, initialize };
+module.exports = { MAP_PATTERNS, MAP_IMAGE_MAX, isMapResource, patchMapImage, initialize };

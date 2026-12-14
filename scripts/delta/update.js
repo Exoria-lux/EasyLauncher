@@ -8,7 +8,14 @@ const hash = data => crypto.createHash('sha256').update(data).digest('hex');
 function run(root) {
   const target = path.join(root, 'resources', 'app.asar');
   const sourceHash = '8f4b03afb28faf2ae5ca457b765c4c066cb9e5b5b27cf1d3fcc0c282613cd57a';
-  const { outputHash, operations } = JSON.parse(fs.readFileSync(path.join(__dirname, 'delta.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, 'delta.json'), 'utf8'));
+  const { outputHash, operations } = manifest;
+  const files = manifest.files || {};
+  const assets = Object.keys(files).map(rel => {
+    const data = fs.readFileSync(path.join(__dirname, rel));
+    if (hash(data) !== files[rel]) throw new Error('素材校验失败：' + rel);
+    return { rel, data };
+  });
   const current = hash(fs.readFileSync(target));
   if (current === outputHash) return console.log('该版本已经安装。');
   const backup = target + '.before-pr6';
@@ -33,5 +40,12 @@ function run(root) {
     if (fs.existsSync(temp)) fs.unlinkSync(temp);
   }
   console.log('更新完成，可以打开 EasyLauncher。原版 1.4.1 备份保存在 resources/app.asar.before-pr6。');
+  for (const { rel, data } of assets) {
+    const file = path.join(root, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, data);
+    if (hash(fs.readFileSync(file)) !== files[rel]) throw new Error('素材写入校验失败：' + rel);
+  }
+  if (assets.length) console.log('地图素材已更新到 map-resources。');
 }
 try { run(process.argv[2] || __dirname); } catch (err) { console.error(err.message); process.exitCode = 1; }

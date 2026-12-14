@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const asar = require('@electron/asar');
-const { ROOT_DIR, APP_DIR, stageCleanApp, copyRecursive } = require('./stage-app');
+const { ROOT_DIR, stageCleanApp, copyRecursive } = require('./stage-app');
 
 function parseArgs(argv) {
   const options = {
@@ -124,7 +124,7 @@ async function main() {
       fs.rmSync(path.join(distRoot, 'data'), { recursive: true, force: true });
 
       // 地图美化素材放在程序目录 map-resources，不进 asar，便于用户自行增删
-      const mapResources = path.join(APP_DIR, 'resources', 'map-resources');
+      const mapResources = path.join(ROOT_DIR, 'map-resources');
       if (fs.existsSync(mapResources)) copyRecursive(mapResources, path.join(distRoot, 'map-resources'));
 
       const fullZipPath = path.join(options.outDir, `EasyLauncher-${version}-x64.zip`);

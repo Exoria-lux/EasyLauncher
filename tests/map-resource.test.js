@@ -16,14 +16,30 @@ function makeBase(structure) {
   return base;
 }
 
-test('isMapResource 只识别战斗与结界地图并忽略版本参数', () => {
-  assert.ok(mapResource.isMapResource(CLIENT + '/assets/battle/scene/30017.jpg?v=123'));
-  assert.ok(mapResource.isMapResource(CLIENT + '/assets/battle/enchantment/50000006.jpg'));
-  assert.equal(mapResource.isMapResource(CLIENT + '/assets/scene/map/10007/sceneMap.jpg'), false);
-  assert.equal(mapResource.isMapResource('https://cdnnarutoen-cst.oasgames.com/assets/scene/map/10001/sceneMap.png'), false);
-  assert.equal(mapResource.isMapResource(CLIENT + '/assets/battle/effect/foo.swf'), false);
-  assert.equal(mapResource.isMapResource(CLIENT + '/assets/scene/map/10007/alphaMap.png'), false);
-  assert.equal(mapResource.isMapResource(CLIENT + '/assets/scene/map/10007/ImgItem/abc.jpg'), false);
+// 把 CDP URL pattern 转成正则，用来验证 Fetch.enable 真正使用的规则
+const patternRegex = pattern => new RegExp('^' + pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
+const intercepted = url => mapResource.MAP_PATTERNS.some(pattern => patternRegex(pattern).test(url));
+
+test('CDP pattern 覆盖版本目录、根路径与 PNG 地图，并与识别函数一致', () => {
+  const hit = [
+    CLIENT + '/assets/battle/scene/30017.jpg?v=123',
+    CLIENT + '/assets/battle/enchantment/50000006.png',
+    'https://cdnnarutoen-cst.oasgames.com/assets/battle/scene/0.jpg',
+    'https://cdnnarutoen-gmt.oasgames.com/assets/battle/mapenchant/1.jpg'
+  ];
+  const miss = [
+    CLIENT + '/assets/battle/effect/foo.swf',
+    CLIENT + '/assets/scene/map/10007/sceneMap.jpg',
+    CLIENT + '/assets/scene/map/10007/alphaMap.png'
+  ];
+  for (const url of hit) {
+    assert.ok(intercepted(url), '应拦截 ' + url);
+    assert.ok(mapResource.isMapResource(url), '应识别 ' + url);
+  }
+  for (const url of miss) {
+    assert.equal(intercepted(url), false, '不应拦截 ' + url);
+    assert.equal(mapResource.isMapResource(url), false, '不应识别 ' + url);
+  }
 });
 
 test('扫描 resources/map-resources：按资源 ID 精确替换优先于随机', () => {
@@ -33,9 +49,18 @@ test('扫描 resources/map-resources：按资源 ID 精确替换优先于随机'
   });
   const counts = mapResource.initialize(base, () => {});
   assert.equal(counts.enchantment, 2);
-  const enabled = () => true;
-  const hit = mapResource.patchMapImage(Buffer.from('x'), CLIENT + '/assets/battle/enchantment/50000006.jpg', enabled);
+  const hit = mapResource.patchMapImage(Buffer.from('x'), CLIENT + '/assets/battle/enchantment/50000006.jpg', () => true);
   assert.equal(hit.toString(), 'exact-enchantment');
+});
+
+test('用户目录素材优先，跨扩展名也能覆盖随包素材', () => {
+  const base = makeBase({
+    'resources/map-resources/enchantment/50000015.png': 'bundled',
+    'map-resources/enchantment/50000015.jpg': 'user'
+  });
+  mapResource.initialize(base, () => {});
+  const hit = mapResource.patchMapImage(Buffer.from('x'), CLIENT + '/assets/battle/enchantment/50000015.jpg', () => true);
+  assert.equal(hit.toString(), 'user');
 });
 
 test('分类池为空时回退公共池', () => {

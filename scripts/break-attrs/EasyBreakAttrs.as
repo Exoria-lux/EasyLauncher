@@ -41,6 +41,7 @@ package {
         private static var dict:Object = null;
         private static var dictTries:int = 0;
         private static var dictErrors:int = 0;
+        private static var dictNextAt:int = 0;
         private static var ticks:int = 0;
         private static var breakPage:Boolean = false;
         private static var cardCount:int = 0;
@@ -147,6 +148,7 @@ package {
 
         private static function ensureDict():void {
             if (dict) return;
+            if (ticks < dictNextAt) return;
             var st:DisplayObject = stageRoot();
             if (!st) return;
             var views:Array = [];
@@ -161,6 +163,7 @@ package {
                 }
             }
             loadDict();
+            if (!dict) dictNextAt = ticks + Math.min(600, 20 * Math.max(1, dictTries));
         }
 
         // 按 TuPoView/StarUpgradePanelView 的同一套流程解析突破配置（反射，避免编译期依赖核心类）。
@@ -523,6 +526,7 @@ package {
                 var child:Object = null;
                 try { child = node.getChildAt(i); } catch (error2:Error) { child = null; }
                 if (!child) continue;
+                try { if (String(child.name) == "easyBreakInfo") continue; } catch (e3:Error) {}
                 if (child is TextField) out.push(child);
                 else if (depth > 0) collectFields(child, out, depth - 1);
             }

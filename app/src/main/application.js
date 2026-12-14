@@ -362,8 +362,23 @@ function start({ app, paths, settings, resource }) {
         fragmentDetailsEnabled: () => settings.get('fragmentDetails'),
         skillTooltipScrollEnabled: () => settings.get('skillTooltipScroll'),
         combatChangeDetailsEnabled: () => settings.get('combatChangeDetails'),
-        combatPowerKey: (uin, url) => characterKey(uin, url),
-        onCombatPowerGain: (key, event) => combatPower.record(key, event),
+        combatPowerKey: (uin, url) => {
+          const reported = characterKey(uin, url);
+          if (!reported || loginContext.revoked) return '';
+          if (loginContext.qq && loginContext.zone) {
+            const verified = characterKey(loginContext.qq, 'https://game.huoying.qq.com/main.html?sServerID=' + loginContext.zone);
+            return reported === verified ? verified : '';
+          }
+          return reported;
+        },
+        onCombatPowerGain: (key, event) => {
+          if (loginContext.revoked) return;
+          if (loginContext.qq && loginContext.zone) {
+            const verified = characterKey(loginContext.qq, 'https://game.huoying.qq.com/main.html?sServerID=' + loginContext.zone);
+            if (key !== verified) return;
+          }
+          combatPower.record(key, event);
+        },
         gameFrameRate: () => settings.display('gameFrameRate'),
         onFps: fps => { if (!win.isDestroyed() && fpsGuests.get(win) === guest) win.webContents.send('game-fps', guest.id, fps); },
         fairyActivityEnabled: () => false,

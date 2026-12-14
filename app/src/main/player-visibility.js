@@ -131,6 +131,8 @@ class PlayerVisibility {
     this.featureContexts = new Map();
     this.probeContexts = new Set();
     this.combatPowerKeys = new Map();
+    this.combatPowerOwners = new Map();
+    this.combatPowerRate = new Map();
     this.combatPowerWarned = false;
     this.combatPowerKey = options.combatPowerKey || (() => '');
     this.onCombatPowerGain = options.onCombatPowerGain || (() => {});
@@ -197,7 +199,7 @@ class PlayerVisibility {
         this.potionGameContexts.delete(params.executionContextId);
         this.merchantContexts.delete(params.executionContextId);
         this.probeContexts.delete(params.executionContextId);
-        this.combatPowerKeys.delete(params.executionContextId);
+        this.clearCombatPowerContext(params.executionContextId);
         this.readyContexts.delete(params.executionContextId);
         this.featureContexts.delete(params.executionContextId);
         if (this.shopContext === params.executionContextId) this.resetShopWatch();
@@ -215,6 +217,8 @@ class PlayerVisibility {
         this.merchantContexts.clear();
         this.probeContexts.clear();
         this.combatPowerKeys.clear();
+        this.combatPowerOwners.clear();
+        this.combatPowerRate.clear();
         this.contexts.clear(); this.readyContexts.clear(); this.loginConfirmed = false;
         this.revision++; this.startPolling();
       }
@@ -276,26 +280,47 @@ class PlayerVisibility {
   }
   // The movie reports its character and then every change of the current combat
   // power; the launcher only writes them down, each login starts from zero.
+  clearCombatPowerContext(contextId) {
+    this.combatPowerKeys.delete(contextId);
+    this.combatPowerRate.delete(contextId);
+    for (const [key, owner] of this.combatPowerOwners) if (owner === contextId) this.combatPowerOwners.delete(key);
+  }
   onCombatPower(params) {
     if (typeof params.payload !== 'string' || params.payload.length > 8192) return;
     let event;
     try { event = JSON.parse(params.payload); } catch (_) { return; }
     if (!event || typeof event !== 'object') return;
     const contextId = params.executionContextId;
-    if (event.kind === 'probe') { this.log('战力增幅：' + String(event.text || '').slice(0, 2000)); return; }
+    if (event.kind === 'probe') {
+      const text = String(event.text || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, 500);
+      this.log('战力增幅：' + text);
+      return;
+    }
     if (event.kind === 'hello') {
       const key = this.combatPowerKey(event.uin, event.url);
       if (!key) {
+        this.combatPowerKeys.delete(contextId);
+        for (const [owned, owner] of this.combatPowerOwners) if (owner === contextId) this.combatPowerOwners.delete(owned);
         if (!this.combatPowerWarned) { this.combatPowerWarned = true; this.log('战力增幅：无法识别当前角色，本次不记录'); }
         return;
       }
       this.combatPowerKeys.set(contextId, key);
+      if (!this.combatPowerOwners.has(key)) this.combatPowerOwners.set(key, contextId);
       return;
     }
     const key = this.combatPowerKeys.get(contextId);
     if (!key) return;
     if (event.kind === 'reset') { this.log('战力增幅：已进入新的游戏日，记录已清空'); return; }
-    if (event.kind === 'gain') this.onCombatPowerGain(key, event);
+    if (event.kind !== 'gain') return;
+    const owner = this.combatPowerOwners.get(key);
+    if (owner === undefined) this.combatPowerOwners.set(key, contextId);
+    else if (owner !== contextId) return;
+    const now = Date.now(), rate = this.combatPowerRate.get(contextId);
+    if (rate && now - rate.start < 1000) {
+      if (rate.count >= 4) return;
+      rate.count += 1;
+    } else this.combatPowerRate.set(contextId, { start: now, count: 1 });
+    this.onCombatPowerGain(key, event);
   }
   updateFeatureWatches() {
     if (!this.shopEnabled()) this.resetShopWatch();
@@ -500,7 +525,7 @@ class PlayerVisibility {
             } catch (_) { /* Navigation can destroy the context before the binding is installed. */ }
           }
           if (revision !== this.revision || this.stopped) break;
-          if (this.combatChangeDetailsEnabled() && !this.probeContexts.has(contextId)) {
+          if (this.combatChangeDetailsEnabled() && this.potionGameContexts.has(contextId) && !this.probeContexts.has(contextId)) {
             try {
               await this.api.sendCommand('Runtime.addBinding', { name: COMBAT_POWER_BINDING, executionContextId: contextId });
               if (!this.stopped && this.contexts.has(contextId)) this.probeContexts.add(contextId);

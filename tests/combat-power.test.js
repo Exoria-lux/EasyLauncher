@@ -48,6 +48,10 @@ test('same-day changes append and the 05:00 rollover replaces the log', () => {
   assert.equal(lines.length, 2);
   assert.match(lines[0], new RegExp(new Date((DAY + 1) * 86400000).toISOString().slice(0, 10)));
   assert.match(lines[1], /\+800\t战力 1001700\t本次 \+800$/);
+
+  // A delayed event from an older game day must not overwrite the newer log.
+  log.record(KEY, event(DAY, 50, 50, 1000050));
+  assert.deepEqual(fs.readFileSync(file, 'utf8'), lines.join('\n') + '\n');
   assert.deepEqual(logs, []);
 });
 
@@ -72,6 +76,23 @@ test('write failures are reported instead of thrown', () => {
   assert.ok(logs.some(message => /写入记录失败/.test(message)));
 });
 
+test('a failed day header is retried instead of appending to the old log', () => {
+  const root = tempRoot();
+  const directory = path.join(root, '战力增幅');
+  fs.mkdirSync(directory);
+  const file = path.join(directory, KEY + '.log');
+  fs.mkdirSync(file);
+  const logs = [];
+  const log = createCombatPowerLog(root, message => logs.push(message));
+  log.record(KEY, event(DAY, 100, 100));
+  assert.ok(logs.length > 0);
+  fs.rmdirSync(file);
+  log.record(KEY, event(DAY, 100, 100));
+  const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /每日 05:00 换日/);
+});
+
 test('combat power binding forwards gains only for a known character', () => {
   const gains = [];
   const logs = [];
@@ -79,23 +100,40 @@ test('combat power binding forwards gains only for a known character', () => {
     log: message => logs.push(message),
     combatPowerKey: (uin, url) => characterKey(uin, url),
     combatPowerKeys: new Map(),
+    combatPowerOwners: new Map(),
+    combatPowerRate: new Map(),
     combatPowerWarned: false,
     onCombatPowerGain: (key, value) => gains.push([key, value])
   };
-  const call = payload => PlayerVisibility.prototype.onCombatPower.call(target, { executionContextId: 1, payload });
+  const call = (payload, executionContextId = 1) => PlayerVisibility.prototype.onCombatPower.call(target, { executionContextId, payload });
   call(JSON.stringify({ kind: 'hello', uin: '123456789', url: 'https://game.huoying.qq.com/main.html?sServerID=17' }));
   call(JSON.stringify(event(DAY, 50, 50)));
   call(JSON.stringify({ kind: 'reset', day: DAY + 1 }));
   call(JSON.stringify(event(DAY + 1, 10, 10, 100010)));
   call('{bad');
   call('x'.repeat(9000));
+  call(JSON.stringify({ kind: 'probe', text: 'battlePower=1\nfake line' }));
   assert.equal(target.combatPowerKeys.get(1), KEY);
   assert.deepEqual(gains, [[KEY, event(DAY, 50, 50)], [KEY, event(DAY + 1, 10, 10, 100010)]]);
   assert.match(logs.join('\n'), /已进入新的游戏日/);
+  assert.ok(logs.some(message => /battlePower=1 fake line/.test(message)));
+  assert.ok(logs.every(message => !/[\r\n]/.test(message)));
 
-  const unknown = { log: () => {}, combatPowerKey: () => '', combatPowerKeys: new Map(), combatPowerWarned: false, onCombatPowerGain: () => { throw new Error('unexpected'); } };
-  PlayerVisibility.prototype.onCombatPower.call(unknown, { executionContextId: 1, payload: JSON.stringify({ kind: 'hello', uin: '', url: '' }) });
-  assert.equal(unknown.combatPowerKeys.size, 0);
+  // A second tab watching the same character must not double-record its gains.
+  call(JSON.stringify({ kind: 'hello', uin: '123456789', url: 'https://game.huoying.qq.com/main.html?sServerID=17' }), 2);
+  call(JSON.stringify(event(DAY + 1, 5, 15, 100015)), 2);
+  assert.equal(gains.length, 2);
+  PlayerVisibility.prototype.clearCombatPowerContext.call(target, 1);
+  call(JSON.stringify(event(DAY + 1, 5, 15, 100015)), 2);
+  assert.equal(gains.length, 3);
+
+  // Flooding the binding is bounded per context.
+  for (let i = 0; i < 10; i++) call(JSON.stringify(event(DAY + 1, 1, 16 + i, 100016 + i)), 2);
+  assert.ok(gains.length - 3 <= 4);
+
+  // An identity that cannot be mapped must clear the previous key of that context.
+  call(JSON.stringify({ kind: 'hello', uin: '', url: '' }), 2);
+  assert.equal(target.combatPowerKeys.has(2), false);
 });
 
 test('disabling combat change details stops the Flash bridge and re-enabling watches again', () => {

@@ -37,16 +37,18 @@ function createCombatPowerLog(root, log) {
           !integer(event.total) || !integer(event.delta) || typeof event.time !== 'string') return;
       const date = dayDate(event.day);
       try { fs.mkdirSync(directory, { recursive: true }); } catch (_) {}
-      if (storedDay(key) !== event.day) {
-        days.set(key, event.day);
+      const stored = storedDay(key);
+      if (stored > event.day) return;
+      if (stored !== event.day) {
         try {
           fs.writeFileSync(logFile(key), `# ${date} 战力增幅记录（每日 05:00 换日，每次上线从 0 开始）\n`, 'utf8');
-        } catch (_) { log('战力增幅：写入记录失败'); }
+        } catch (_) { log('战力增幅：写入记录失败'); return; }
+        days.set(key, event.day);
       }
       try {
-        atomicWrite(stateFile(key), JSON.stringify({ day: event.day, date, total: event.total }));
         fs.appendFileSync(logFile(key),
           `${timestamp.format(new Date())}\t${signed(event.delta)}\t战力 ${event.power}\t本次 ${signed(event.total)}\n`, 'utf8');
+        atomicWrite(stateFile(key), JSON.stringify({ day: event.day, date, total: event.total }));
       } catch (_) { log('战力增幅：写入记录失败'); }
     }
   };

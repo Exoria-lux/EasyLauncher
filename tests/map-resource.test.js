@@ -81,3 +81,17 @@ test('开关关闭、无素材或非地图资源时放行原图', () => {
   assert.equal(mapResource.patchMapImage(Buffer.from('x'), url, () => true), null);
   assert.equal(mapResource.patchMapImage(Buffer.from('x'), CLIENT + '/assets/battle/effect/foo.swf', () => true), null);
 });
+
+test('结界随机替换时按比例保留原图，精确素材仍优先', () => {
+  const base = makeBase({
+    'resources/map-resources/enchantment/a.jpg': 'enchantment-pool',
+    'resources/map-resources/enchantment/50000006.png': 'exact'
+  });
+  mapResource.initialize(base, () => {});
+  const exact = mapResource.patchMapImage(Buffer.from('x'), CLIENT + '/assets/battle/enchantment/50000006.jpg', () => true);
+  assert.equal(exact.toString(), 'exact');
+
+  const urls = Array.from({ length: 40 }, (_, i) => CLIENT + '/assets/battle/enchantment/5' + (10000000 + i) + '.jpg');
+  const kept = urls.filter(u => mapResource.patchMapImage(Buffer.from('x'), u, () => true) === null).length;
+  assert.ok(kept > 0 && kept < urls.length, '应同时出现保留原图与替换，实际保留 ' + kept + '/40');
+});

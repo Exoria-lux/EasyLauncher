@@ -9,6 +9,9 @@ const path = require('path');
 // 地图图片响应上限：单独设置，避免大图被 SWF 的 MAX_MOVIE 上限挡住而不替换。
 const MAP_IMAGE_MAX = 8 * 1024 * 1024;
 
+// 结界保留官方原图的概率（%）：随机替换的同时，仍有一部分沿用原有忍者结界
+const ENCHANTMENT_KEEP_PERCENT = 30;
+
 const IMG_EXT_RE = /\.(jpg|jpeg|png)$/i;
 
 // 与 visibility-resource 共用一次 Fetch.enable 的 URL patterns。
@@ -138,7 +141,13 @@ function patchMapImage(bytes, url, enabled) {
     }
   }
 
-  // 2. 分类池随机
+  // 2. 结界：按比例保留官方原图，随机时也能出现原有忍者结界
+  if (info.category === 'enchantment' && stableIndex('keep:' + url, 100) < ENCHANTMENT_KEEP_PERCENT) {
+    logOnce('keep:' + pathname, '地图美化：结界保留原图 ' + pathname);
+    return null;
+  }
+
+  // 3. 分类池随机
   const catFiles = pools[info.category]?.files;
   if (catFiles && catFiles.length) {
     const file = catFiles[stableIndex(url, catFiles.length)];
@@ -149,7 +158,7 @@ function patchMapImage(bytes, url, enabled) {
     }
   }
 
-  // 3. 公共池随机（all）
+  // 4. 公共池随机（all）
   if (pools.all.files.length) {
     const file = pools.all.files[stableIndex(url, pools.all.files.length)];
     const buf = readFile(file);

@@ -95,3 +95,18 @@ test('结界随机替换时按比例保留原图，精确素材仍优先', () =>
   const kept = urls.filter(u => mapResource.patchMapImage(Buffer.from('x'), u, () => true) === null).length;
   assert.ok(kept > 0 && kept < urls.length, '应同时出现保留原图与替换，实际保留 ' + kept + '/40');
 });
+
+test('同一地图每次进入都会重新随机，不再固定为同一张图', () => {
+  const base = makeBase({
+    'resources/map-resources/battle/a.jpg': 'a',
+    'resources/map-resources/battle/b.jpg': 'b',
+    'resources/map-resources/battle/c.jpg': 'c'
+  });
+  mapResource.initialize(base, () => {});
+  const url = CLIENT + '/assets/battle/scene/30017.jpg';
+  const seen = new Set();
+  for (let i = 0; i < 30; i++) {
+    seen.add(mapResource.patchMapImage(Buffer.from('x'), url, () => true).toString());
+  }
+  assert.ok(seen.size > 1, '同一 URL 多次请求应出现不同图片，实际只有 ' + seen.size + ' 种');
+});

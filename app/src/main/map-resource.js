@@ -105,11 +105,9 @@ function initialize(baseDir, log) {
   };
 }
 
-// 稳定哈希：同一 URL 始终映射到同一张图，避免同一场景反复换图造成闪烁。
-function stableIndex(str, mod) {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
-  return h % mod;
+// 每次请求随机选图：同一张地图每次进入战斗都可能不同（对齐辉夜版「全地图随机」）。
+function randomIndex(mod) {
+  return Math.floor(Math.random() * mod);
 }
 
 function readFile(file) {
@@ -142,7 +140,7 @@ function patchMapImage(bytes, url, enabled) {
   }
 
   // 2. 结界：按比例保留官方原图，随机时也能出现原有忍者结界
-  if (info.category === 'enchantment' && stableIndex('keep:' + url, 100) < ENCHANTMENT_KEEP_PERCENT) {
+  if (info.category === 'enchantment' && Math.random() * 100 < ENCHANTMENT_KEEP_PERCENT) {
     logOnce('keep:' + pathname, '地图美化：结界保留原图 ' + pathname);
     return null;
   }
@@ -150,7 +148,7 @@ function patchMapImage(bytes, url, enabled) {
   // 3. 分类池随机
   const catFiles = pools[info.category]?.files;
   if (catFiles && catFiles.length) {
-    const file = catFiles[stableIndex(url, catFiles.length)];
+    const file = catFiles[randomIndex(catFiles.length)];
     const buf = readFile(file);
     if (buf) {
       logOnce('cat:' + info.category + ':' + pathname, '地图美化：已替换 ' + pathname + ' → ' + path.basename(file) + '（' + info.category + '）');
@@ -160,7 +158,7 @@ function patchMapImage(bytes, url, enabled) {
 
   // 4. 公共池随机（all）
   if (pools.all.files.length) {
-    const file = pools.all.files[stableIndex(url, pools.all.files.length)];
+    const file = pools.all.files[randomIndex(pools.all.files.length)];
     const buf = readFile(file);
     if (buf) {
       logOnce('all:' + pathname, '地图美化：已替换 ' + pathname + ' → ' + path.basename(file) + '（公共池）');

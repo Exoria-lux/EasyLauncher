@@ -1328,7 +1328,7 @@ function start({ app, paths, settings, resource }) {
     try {
       const { initialize: initMapBeauty } = require('./map-resource');
       const counts = initMapBeauty(path.dirname(paths.root), log);
-      log('地图美化素材：战斗 ' + counts.battle + ' 张、结界 ' + counts.enchantment + ' 张、站街 ' + counts.scene + ' 张、公共 ' + counts.all + ' 张（用户：' + counts.userDir + '；默认：' + counts.defaultDir + '）');
+      log('地图美化素材：战斗 ' + counts.battle + ' 张、结界 ' + counts.enchantment + ' 张、公共 ' + counts.all + ' 张（用户：' + counts.userDir + '；默认：' + counts.defaultDir + '）');
     } catch (_) { log('地图美化：素材扫描失败，将使用原图'); }
     requestRouter = new RequestRouter(videoCache);
     const dpapi = resource('native', 'easy-dpapi.exe');

@@ -16,11 +16,11 @@ function makeBase(structure) {
   return base;
 }
 
-test('isMapResource 识别战斗、结界、站街地图并忽略版本参数', () => {
+test('isMapResource 只识别战斗与结界地图并忽略版本参数', () => {
   assert.ok(mapResource.isMapResource(CLIENT + '/assets/battle/scene/30017.jpg?v=123'));
   assert.ok(mapResource.isMapResource(CLIENT + '/assets/battle/enchantment/50000006.jpg'));
-  assert.ok(mapResource.isMapResource(CLIENT + '/assets/scene/map/10007/sceneMap.jpg?v=9'));
-  assert.ok(mapResource.isMapResource('https://cdnnarutoen-cst.oasgames.com/assets/scene/map/10001/sceneMap.png'));
+  assert.equal(mapResource.isMapResource(CLIENT + '/assets/scene/map/10007/sceneMap.jpg'), false);
+  assert.equal(mapResource.isMapResource('https://cdnnarutoen-cst.oasgames.com/assets/scene/map/10001/sceneMap.png'), false);
   assert.equal(mapResource.isMapResource(CLIENT + '/assets/battle/effect/foo.swf'), false);
   assert.equal(mapResource.isMapResource(CLIENT + '/assets/scene/map/10007/alphaMap.png'), false);
   assert.equal(mapResource.isMapResource(CLIENT + '/assets/scene/map/10007/ImgItem/abc.jpg'), false);
@@ -38,10 +38,10 @@ test('扫描 resources/map-resources：按资源 ID 精确替换优先于随机'
   assert.equal(hit.toString(), 'exact-enchantment');
 });
 
-test('分类池为空时回退公共池，站街地图仍可替换', () => {
+test('分类池为空时回退公共池', () => {
   const base = makeBase({ 'resources/map-resources/all/a.jpg': 'public-pool' });
   mapResource.initialize(base, () => {});
-  const hit = mapResource.patchMapImage(Buffer.from('x'), CLIENT + '/assets/scene/map/10007/sceneMap.jpg', () => true);
+  const hit = mapResource.patchMapImage(Buffer.from('x'), CLIENT + '/assets/battle/scene/30017.jpg', () => true);
   assert.equal(hit.toString(), 'public-pool');
 });
 

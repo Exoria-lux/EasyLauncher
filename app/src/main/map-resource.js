@@ -15,10 +15,6 @@ const MAP_PATTERNS = [
   '*://*.oasgames.com/*/assets/battle/scene/*.jpg*',
   '*://*.oasgames.com/*/assets/battle/enchantment/*.jpg*',
   '*://*.oasgames.com/*/assets/battle/mapenchant/*.jpg*',
-  '*://res.huoying.qq.com/*/assets/scene/map/*/sceneMap.jpg*',
-  '*://res.huoying.qq.com/*/assets/scene/map/*/sceneMap.png*',
-  '*://*.oasgames.com/*/assets/scene/map/*/sceneMap.jpg*',
-  '*://*.oasgames.com/*/assets/scene/map/*/sceneMap.png*',
 ];
 
 const IMG_EXT_RE = /\.(jpg|jpeg|png)$/i;
@@ -27,8 +23,7 @@ const IMG_EXT_RE = /\.(jpg|jpeg|png)$/i;
 const pools = {
   battle: { files: [], byId: new Map() },
   enchantment: { files: [], byId: new Map() },
-  scene: { files: [], byId: new Map() },
-  all: { files: [], byId: new Map() }, // 公共池：分类池为空时回退，对齐辉夜「全地图随机」
+  all: { files: [], byId: new Map() }, // 公共池：分类池为空时回退
 };
 let scanned = false;
 let logger = null;
@@ -41,14 +36,13 @@ function logOnce(key, msg) {
 }
 
 // 用 pathname 匹配，自动忽略 ?v=xxx 等查询参数（与现有 swf 资源判断一致）。
-// 返回 { category, id }：category 为 battle/enchantment/scene，id 为资源标识。
+// 返回 { category, id }：category 为 battle/enchantment，id 为资源标识。
 function mapInfo(url) {
   try {
     const p = new URL(url).pathname;
     let m;
     if ((m = p.match(/\/assets\/battle\/scene\/([^/]+)\.(?:jpg|png)$/i))) return { category: 'battle', id: m[1] };
     if ((m = p.match(/\/assets\/battle\/(?:enchantment|mapenchant)\/([^/]+)\.(?:jpg|png)$/i))) return { category: 'enchantment', id: m[1] };
-    if ((m = p.match(/\/assets\/scene\/map\/([^/]+)\/sceneMap\.(?:jpg|png)$/i))) return { category: 'scene', id: m[1] };
   } catch (_) {}
   return null;
 }
@@ -87,13 +81,11 @@ function initialize(baseDir, log) {
   const dirsFor = (cat) => [path.join(defaultDir, cat), path.join(userDir, cat)];
   pools.battle = scanPools(dirsFor('battle'));
   pools.enchantment = scanPools(dirsFor('enchantment'));
-  pools.scene = scanPools(dirsFor('scene'));
   pools.all = scanPools(dirsFor('all'));
   scanned = true;
   return {
     battle: pools.battle.files.length,
     enchantment: pools.enchantment.files.length,
-    scene: pools.scene.files.length,
     all: pools.all.files.length,
     userDir,
     defaultDir,

@@ -464,7 +464,7 @@ class PlayerVisibility {
     this.readyContexts.clear();
   }
   resetCombatPowerBridge() {
-    if (this.stopped || this.contents.isDestroyed()) return;
+    if (this.stopped || !this.contexts || !this.contents || this.contents.isDestroyed()) return;
     for (const contextId of this.contexts) {
       this.api.sendCommand('Runtime.evaluate', { contextId, expression: `(() => {
         for (const movie of document.querySelectorAll('object,embed')) {

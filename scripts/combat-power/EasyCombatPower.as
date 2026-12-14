@@ -40,7 +40,10 @@ package {
         private static var probed:Boolean;
         private static var missed:int;
         private static var rowNegative:Boolean;
+        private static var away:int;
 
+        // Invoked by the install() call that CompileBridge.java appends to the ABC
+        // script initializer.
         public static function install():void {
             if (!ExternalInterface.available) return;
             ExternalInterface.addCallback("easyCombatPower", run);
@@ -49,6 +52,7 @@ package {
         private static function run(action:String, data:String = ""):String {
             if (action == "watch") return start();
             if (action == "stop") { stop(); return "ok"; }
+            if (action == "reset") { resetLedger(); return "ok"; }
             return "unknown";
         }
 
@@ -70,6 +74,16 @@ package {
             removeRow();
         }
 
+        // A new login starts from the value already showing, even when the movie is reused.
+        private static function resetLedger():void {
+            total = 0;
+            last = NaN;
+            day = currentDay();
+            greeted = "";
+            away = 0;
+            removeRow();
+        }
+
         // The launcher only logs the changes; every login starts the total from zero, so
         // nothing is carried over from an earlier session of the same day.
         private static function schedule():void {
@@ -82,7 +96,12 @@ package {
             if (!enabled || !root) return;
             try {
                 var self:Object = player();
-                if (self) observe(self);
+                if (self) { away = 0; observe(self); }
+                else if (identity && ++away >= 2) {
+                    // The player model is cleared on logout; a later login starts from zero.
+                    identity = "";
+                    resetLedger();
+                }
             } catch (error:Error) {}
             schedule();
         }

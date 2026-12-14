@@ -363,21 +363,14 @@ function start({ app, paths, settings, resource }) {
         skillTooltipScrollEnabled: () => settings.get('skillTooltipScroll'),
         combatChangeDetailsEnabled: () => settings.get('combatChangeDetails'),
         combatPowerKey: (uin, url) => {
-          const reported = characterKey(uin, url);
-          if (!reported || loginContext.revoked) return '';
-          if (loginContext.qq && loginContext.zone) {
-            const verified = characterKey(loginContext.qq, 'https://game.huoying.qq.com/main.html?sServerID=' + loginContext.zone);
-            return reported === verified ? verified : '';
-          }
-          return reported;
+          if (loginContext.revoked || !loginContext.qq || !loginContext.zone) return '';
+          const verified = characterKey(loginContext.qq, 'https://game.huoying.qq.com/main.html?sServerID=' + loginContext.zone);
+          return characterKey(uin, url) === verified ? verified : '';
         },
         onCombatPowerGain: (key, event) => {
-          if (loginContext.revoked) return;
-          if (loginContext.qq && loginContext.zone) {
-            const verified = characterKey(loginContext.qq, 'https://game.huoying.qq.com/main.html?sServerID=' + loginContext.zone);
-            if (key !== verified) return;
-          }
-          combatPower.record(key, event);
+          if (loginContext.revoked || !loginContext.qq || !loginContext.zone) return;
+          const verified = characterKey(loginContext.qq, 'https://game.huoying.qq.com/main.html?sServerID=' + loginContext.zone);
+          if (key === verified) combatPower.record(key, event);
         },
         gameFrameRate: () => settings.display('gameFrameRate'),
         onFps: fps => { if (!win.isDestroyed() && fpsGuests.get(win) === guest) win.webContents.send('game-fps', guest.id, fps); },

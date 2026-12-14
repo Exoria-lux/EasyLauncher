@@ -136,6 +136,22 @@ test('combat power binding forwards gains only for a known character', () => {
   assert.equal(target.combatPowerKeys.has(2), false);
 });
 
+test('confirming a login resets the combat power ledger on the bridge', () => {
+  const calls = [];
+  PlayerVisibility.prototype.confirmLogin.call({
+    loginConfirmed: false,
+    stopped: false,
+    festivalGiftsEnabled: () => false,
+    festivalGifts: { start() {} },
+    resetCombatPowerBridge: () => calls.push('reset'),
+    updateOnlineGifts: () => {},
+    updateFairyActivity: () => {},
+    revision: 0,
+    startPolling: () => {}
+  });
+  assert.deepEqual(calls, ['reset']);
+});
+
 test('disabling combat change details stops the Flash bridge and re-enabling watches again', () => {
   const saved = { window: global.window, document: global.document, location: global.location };
   const actions = [];
@@ -151,6 +167,8 @@ test('disabling combat change details stops the Flash bridge and re-enabling wat
   global.document = { querySelectorAll: () => [movie] };
   global.location = { hostname: 'game.huoying.qq.com', href: 'https://game.huoying.qq.com/main.html?sServerID=17' };
   try {
+    applyVisibility(['game.huoying.qq.com'], false, true, true, true, 0, false, false);
+    assert.deepEqual(actions, []);
     applyVisibility(['game.huoying.qq.com'], false, true, true, true);
     applyVisibility(['game.huoying.qq.com'], false, true, true, true);
     assert.deepEqual(actions, ['watch']);
@@ -159,6 +177,8 @@ test('disabling combat change details stops the Flash bridge and re-enabling wat
     assert.equal(global.window.__easyLauncherVisibility1.combatPower, null);
     applyVisibility(['game.huoying.qq.com'], false, true, true, true);
     assert.deepEqual(actions, ['watch', 'stop', 'watch']);
+    applyVisibility(['game.huoying.qq.com'], false, true, true, true, 0, false, false);
+    assert.deepEqual(actions, ['watch', 'stop', 'watch', 'stop']);
   } finally {
     global.window = saved.window;
     global.document = saved.document;

@@ -51,11 +51,11 @@ function watchGameFeatures(shop, replay, fps) {
 }
 
 // Runs in each ordinary frame's main world using fixed Flash callbacks.
-function applyVisibility(hosts, watchPotions = false, fragmentDetails = true, skillTooltipScroll = true, combatChangeDetails = true, gameFrameRate = 0, showPotionHud = false) {
+function applyVisibility(hosts, watchPotions = false, fragmentDetails = true, skillTooltipScroll = true, combatChangeDetails = true, gameFrameRate = 0, showPotionHud = false, watchCombatPower = combatChangeDetails) {
   if (!hosts.includes(location.hostname)) return [];
   const key = '__easyLauncherVisibility1';
   const state = window[key] || (window[key] = { fragments: new WeakMap(), skillScroll: new WeakMap(), combatChange: new WeakMap(), gameFrameRate: new WeakMap(), combatPower: null });
-  if (!combatChangeDetails && state.combatPower) {
+  if (!watchCombatPower && state.combatPower) {
     try { state.combatPower.easyCombatPower('stop', ''); } catch (_) {}
     state.combatPower = null;
   }
@@ -70,7 +70,7 @@ function applyVisibility(hosts, watchPotions = false, fragmentDetails = true, sk
       }
       // The day's gain is kept by the launcher: the movie only reports each change of
       // the current combat power, so the game's limited record list is not involved.
-      if (combatChangeDetails && typeof movie.easyCombatPower === 'function' && state.combatPower !== movie) {
+      if (watchCombatPower && typeof movie.easyCombatPower === 'function' && state.combatPower !== movie) {
         window.easyReportCombatPower = window.easyReportCombatPower || (json => {
           try { json = JSON.stringify({ ...JSON.parse(json), url: location.href }); } catch (_) {}
           window.easyLauncherCombatPower(json);
@@ -292,7 +292,7 @@ class PlayerVisibility {
     if (!event || typeof event !== 'object') return;
     const contextId = params.executionContextId;
     if (event.kind === 'probe') {
-      const text = String(event.text || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, 500);
+      const text = String(event.text || '').replace(/[^A-Za-z0-9_.=,: -]+/g, ' ').slice(0, 500);
       this.log('战力增幅：' + text);
       return;
     }
@@ -463,10 +463,21 @@ class PlayerVisibility {
     }
     this.readyContexts.clear();
   }
+  resetCombatPowerBridge() {
+    if (this.stopped || this.contents.isDestroyed()) return;
+    for (const contextId of this.contexts) {
+      this.api.sendCommand('Runtime.evaluate', { contextId, expression: `(() => {
+        for (const movie of document.querySelectorAll('object,embed')) {
+          if (typeof movie.easyCombatPower === 'function') movie.easyCombatPower('reset', '');
+        }
+      })()` }).catch(() => {});
+    }
+  }
   confirmLogin() {
     if (!this.loginConfirmed) this.potionHudAt = Date.now() + POTION_HUD_DELAY;
     if (!this.loginConfirmed && !this.stopped && this.festivalGiftsEnabled()) this.festivalGifts.start();
     this.loginConfirmed = true;
+    this.resetCombatPowerBridge();
     this.updateOnlineGifts();
     this.updateFairyActivity();
     this.revision++;
@@ -509,6 +520,7 @@ class PlayerVisibility {
     // The game initializes its inventory during login. Install only a passive
     // listener after the login controller has confirmed the playable model.
     const watchPotions = this.watchPotions() && (!this.waitForLogin || this.loginConfirmed);
+    const watchCombatPower = this.combatChangeDetailsEnabled() && (!this.waitForLogin || this.loginConfirmed);
     const untilPotionHud = watchPotions && this.waitForLogin ? this.potionHudAt - Date.now() : 0;
     const showPotionHud = watchPotions && untilPotionHud <= 0;
     let settled = false, pending = false, potionReady = false, featuresPending = false;
@@ -525,7 +537,7 @@ class PlayerVisibility {
             } catch (_) { /* Navigation can destroy the context before the binding is installed. */ }
           }
           if (revision !== this.revision || this.stopped) break;
-          if (this.combatChangeDetailsEnabled() && this.potionGameContexts.has(contextId) && !this.probeContexts.has(contextId)) {
+          if (watchCombatPower && this.potionGameContexts.has(contextId) && !this.probeContexts.has(contextId)) {
             try {
               await this.api.sendCommand('Runtime.addBinding', { name: COMBAT_POWER_BINDING, executionContextId: contextId });
               if (!this.stopped && this.contexts.has(contextId)) this.probeContexts.add(contextId);
@@ -533,7 +545,7 @@ class PlayerVisibility {
           }
           const args = [this.hosts, watchPotions && this.potionContexts.has(contextId),
             this.fragmentDetailsEnabled() && (!this.waitForLogin || this.loginConfirmed), this.skillTooltipScrollEnabled(),
-            this.combatChangeDetailsEnabled(), this.gameFrameRate(), showPotionHud];
+            this.combatChangeDetailsEnabled(), this.gameFrameRate(), showPotionHud, watchCombatPower];
           const response = await this.api.sendCommand('Runtime.evaluate', {
             contextId, returnByValue: true,
             expression: '(' + applyVisibility.toString() + ')(' + args.map(JSON.stringify).join(',') + ')'

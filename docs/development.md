@@ -71,3 +71,7 @@ npm run release:prepare -- /path/to/EasyLauncher-1.4.1-x64.zip /path/to/previous
 ### 限时活动适配器
 
 使用 Haxe 4.3.3 运行 `python3 scripts/activity/build.py`，将自编写的 `scripts/activity/EasyBoss.hx` 和生成的 `app/src/main/boss-adapter.json` 一起提交。常规增量构建直接使用已提交的适配器，无需安装 Haxe。
+
+### 编译忍者觉醒和突破属性
+
+使用 Java 和 Flex SDK 4.6，在仓库根目录执行 `node scripts/awakening/build.js /path/to/flex_sdk/lib`。脚本同时编译 `EasyAwaken.as` 和 `EasyBreakAttrs.as`。`Flash.as` 仅提供编译期声明，实际类型由 Flash Player 提供。将源码及对应的 `app/src/main/awaken-bridge.json`、`break-attrs-bridge.json` 一起提交，累计补丁会自动包含这两份文件。验证时用干净的 1.4.1 底包，检查觉醒入口与突破等级、先攻标注。

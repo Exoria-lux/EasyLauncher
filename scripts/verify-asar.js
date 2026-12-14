@@ -27,6 +27,8 @@ async function main() {
       '/src/main/application.js',
       '/src/main/gvg.js',
       '/src/main/gvg-bridge.json',
+      '/src/main/awaken-bridge.json',
+      '/src/main/break-attrs-bridge.json',
       '/src/main/update-check.js',
       '/src/preload/bridge.js',
       '/src/renderer/launcher.html',

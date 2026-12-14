@@ -45,10 +45,10 @@ package {
         private static var running:Boolean;
         private static var pending:Object;
         private static var done:Function;
-        private static var count:int = 0;
+        private static var count:int = 1;
         private static var target:int = 9;
         private static var host:Object = null;
-        private static var attempts:int = 0;
+        private static var unconfirmed:Boolean = false;
         private static var awakenLogged:Boolean = false;
         private static var handled:int = 0;
         private static var runItems:Array = [];
@@ -57,7 +57,6 @@ package {
         private static var runId:int = 0;          // 每次启动/停止递增，旧回调按它失效
         private static var nextTimer:uint = 0;     // 下一次推进的定时器
         private static var cmdTimer:uint = 0;      // 单条命令的超时定时器
-        private static var stopMessage:String = null;
 
         private static function log(msg:String):void {
             try { ExternalInterface.call("console.log", "[EasyAwaken] " + msg); } catch (e:Error) {}
@@ -239,10 +238,11 @@ package {
                 try { (f.stage as Stage).focus = f; } catch (er:Error) {}
             });
             f.addEventListener(KeyboardEvent.KEY_UP, function(e:KeyboardEvent):void {
+                if (running) return;
                 var raw:String = String(f.text).replace(/[^0-9]/g, "");
                 var v:int = raw === "" ? 0 : int(raw);
-                count = v <= 0 ? 0 : Math.min(maxCount(), v);
-                status.text = "符合条件 " + maxCount() + " 名 · 本次处理 " + (count === 0 ? "全部" : count) + " · 目标 " + stageName(target);
+                count = Math.max(1, v);
+                status.text = "符合条件 " + maxCount() + " 名 · 本次处理 " + count + " · 目标 " + stageName(target);
                 (runButton.getChildAt(0) as TextField).text = running ? "停止" : "一键觉醒";
             });
             return f;
@@ -285,14 +285,15 @@ package {
                 pane.addChild(button("关闭", 425, 12, 54, 26, close));
 
                 text(pane, "数量", 18, 50, 40, 22);
-                pane.addChild(button("-", 60, 47, 26, 26, function(e:MouseEvent):void { count = Math.max(1, Math.min(maxCount(), count - 1)); refresh(); }));
+                pane.addChild(button("-", 60, 47, 26, 26, function(e:MouseEvent):void { if (running) return; count = Math.max(1, Math.min(maxCount(), count - 1)); refresh(); }));
                 countField = numberInput(pane, 90, 47, 60, 26);
-                pane.addChild(button("+", 152, 47, 26, 26, function(e:MouseEvent):void { count = Math.min(maxCount(), Math.max(1, count + 1)); refresh(); }));
+                countField.text = String(count);
+                pane.addChild(button("+", 152, 47, 26, 26, function(e:MouseEvent):void { if (running) return; count = Math.min(999, count + 1); refresh(); }));
 
                 text(pane, "目标", 200, 50, 40, 22);
-                pane.addChild(button("-", 242, 47, 26, 26, function(e:MouseEvent):void { target = Math.max(0, target - 1); refresh(); }));
+                pane.addChild(button("-", 242, 47, 26, 26, function(e:MouseEvent):void { if (running) return; target = Math.max(0, target - 1); refresh(); }));
                 targetField = text(pane, stageName(target), 272, 50, 70, 22);
-                pane.addChild(button("+", 344, 47, 26, 26, function(e:MouseEvent):void { target = Math.min(22, target + 1); refresh(); }));
+                pane.addChild(button("+", 344, 47, 26, 26, function(e:MouseEvent):void { if (running) return; target = Math.min(22, target + 1); refresh(); }));
 
                 list = text(pane, "", 18, 86, 458, 214);
                 list.multiline = true;
@@ -323,9 +324,7 @@ package {
         private static function close(event:MouseEvent):void {
             running = false;
             runId++;
-            cancelTimers();
-            cancelPending();
-            stopMessage = null;
+            cancelNext();
             if (overlay) {
                 try {
                     if (overlay.stage) overlay.stage.removeEventListener(Event.RESIZE, resize);
@@ -411,9 +410,10 @@ package {
             }
             all.sort(function(a:Object, b:Object):int { return stageOf(a) - stageOf(b); });
             matches = all;
-            if (count > all.length) count = all.length;
+            if (all.length && count > all.length) count = all.length;
+            countField.text = String(count);
             status.text = all.length
-                ? ("符合条件 " + all.length + " 名 · 本次处理 " + (count === 0 ? "全部" : count) + " · 目标 " + stageName(target))
+                ? ("符合条件 " + all.length + " 名 · 本次处理 " + count + " · 目标 " + stageName(target))
                 : ("没有低于 " + stageName(target) + " 的已拥有忍者");
             draw();
         }
@@ -441,6 +441,7 @@ package {
             list.text = lines.join("\n");
             prevButton.alpha = page > 0 ? 1 : 0.45;
             nextButton.alpha = (page + 1) * PAGE_SIZE < matches.length ? 1 : 0.45;
+            countField.type = running ? TextFieldType.DYNAMIC : TextFieldType.INPUT;
             runButton.alpha = matches.length ? 1 : 0.45;
             var t:TextField = runButton.getChildAt(0) as TextField;
             if (t) t.text = running ? "停止" : "一键觉醒";
@@ -450,11 +451,14 @@ package {
         private static function toggle(event:MouseEvent):void {
             if (running) { stopRun("已停止"); return; }
             if (pending) { status.text = "上一条觉醒请求尚未结束，请稍候"; return; }
+            if (unconfirmed) { status.text = "上次觉醒结果未确认，请刷新游戏后核对"; return; }
+            count = int(countField.text);
+            if (count < 1) { status.text = "请填写至少 1 名忍者"; return; }
             load();                       // 开跑前按目标重建一次列表
             if (!matches.length) return;
-            runItems = (count > 0 && matches.length > count) ? matches.slice(0, count) : matches.slice();
+            runItems = matches.slice(0, count);
             runId++;
-            running = true; index = 0; attempts = 0; handled = 0; stopMessage = null;
+            running = true; index = 0; handled = 0;
             draw();
             nextNinja();
         }
@@ -462,19 +466,18 @@ package {
         private static function stopRun(message:String):void {
             running = false;
             runId++;                      // 让排队中的回调全部失效
-            cancelTimers();
+            cancelNext();
             if (pending) {
                 // 已发出的请求无法撤回，等它自己回来；这期间不允许重新开始
-                stopMessage = message;
                 if (overlay && status) { status.text = message + "，等待本次请求结束…"; draw(); }
                 return;
             }
             if (overlay && status) { status.text = message; draw(); }
         }
 
-        private static function cancelTimers():void {
+        private static function cancelNext():void {
             if (nextTimer) { clearTimeout(nextTimer); nextTimer = 0; }
-            if (cmdTimer) { clearTimeout(cmdTimer); cmdTimer = 0; }
+            // 已发出的请求仍须保留超时保护。
         }
 
         private static function cancelPending():void {
@@ -490,11 +493,12 @@ package {
 
         private static function issue(command:Object, callback:Function):void {
             pending = command;
+            unconfirmed = true;
             cmdTimer = setTimeout(function():void {
                 if (pending !== command) return;
                 cmdTimer = 0;
                 cancelPending();
-                if (running) callback(false);
+                finish("觉醒结果未确认，请刷新游戏后核对");
             }, 10000);
             done = function(event:Event):void {
                 try {
@@ -504,7 +508,7 @@ package {
                 if (cmdTimer) { clearTimeout(cmdTimer); cmdTimer = 0; }
                 pending = null; done = null;
                 if (!running) {
-                    if (overlay && status && stopMessage !== null) { status.text = stopMessage; stopMessage = null; draw(); }
+                    finish("已停止，请刷新游戏后核对本次觉醒");
                     return;
                 }
                 var ok:Boolean = (event.type == "finish");
@@ -521,7 +525,7 @@ package {
             catch (e3:Error) {
                 try { command.removeEventListener("finish", done); command.removeEventListener("faild", done); } catch (e4:Error) {}
                 cancelPending();
-                if (running) callback(false);
+                finish("觉醒结果未确认，请刷新游戏后核对");
             }
         }
 
@@ -539,17 +543,14 @@ package {
             if (!overlay || !running) return;
             if (index >= runItems.length) { finish("完成 · 处理 " + handled + " 名忍者"); return; }
 
-            var n:Object = runItems[index];
-            var cur:int = stageOf(n);
-            if (cur < 0) { index++; attempts = 0; handled++; scheduleNext(0); return; }
-            if (cur >= target) { index++; attempts = 0; handled++; scheduleNext(0); return; }
-            if (attempts >= 3) {
-                attempts = 0; index++; handled++;
-                status.text = "跳过（材料不足或已到顶）";
-                log("skip id=" + n["id"] + " at " + stageName(cur));
-                scheduleNext(120);
-                return;
+            var n:Object = byId(runItems[index]["id"]);
+            if (!n || n["hasNinja"] !== true || n["sequence"] == null ||
+                n["sequence"] != runItems[index]["sequence"]) {
+                finish("忍者信息有变，请重新确认"); return;
             }
+            var cur:int = stageOf(n);
+            if (cur < 0) { finish("无法确认忍者等级"); return; }
+            if (cur >= target) { index++; handled++; scheduleNext(0); return; }
             status.text = "觉醒 " + (index + 1) + "/" + runItems.length + " · " + stageName(cur) + " → " + stageName(target);
 
             var cmd:Object = null;
@@ -564,10 +565,10 @@ package {
                 cmd.seq = n["sequence"];
                 cmd.awakeNinjaNum = 1;
                 cmd.autoAwakenFlag = false;
-            } catch (e3:Error) {}
+            } catch (e3:Error) { finish("觉醒参数设置失败"); return; }
             issue(cmd, function(ok:Boolean):void {
                 if (!running) return;
-                if (!ok) { attempts++; scheduleNext(250); return; }
+                if (!ok) { finish("觉醒未成功，请刷新游戏后核对"); return; }
                 // 成功：等模型把新等级写回来再决定下一步，避免重复发命令
                 waitForLevel(index, n["id"], cur, 0);
             });
@@ -580,21 +581,21 @@ package {
                 nextTimer = 0;
                 if (myRun !== runId || !running) return;
                 var fresh:Object = byId(id);
-                if (fresh && slot < runItems.length) runItems[slot] = fresh;   // 用刷新后的记录替换旧引用
+                if (fresh && fresh["sequence"] != runItems[slot]["sequence"]) { finish("忍者信息有变，请刷新游戏后核对"); return; }
                 var after:int = fresh ? stageOf(fresh) : before;
-                if (after > before) { attempts = 0; scheduleNext(120); return; }
+                if (after > before) { unconfirmed = false; scheduleNext(120); return; }
                 if (tries < 10) { waitForLevel(slot, id, before, tries + 1); return; }
-                attempts++;      // 命令成功了但等级没变：按失败计一次
-                scheduleNext(120);
+                finish("觉醒等级未确认，请刷新游戏后核对");
             }, 200);
         }
 
         private static function finish(message:String):void {
             running = false;
             runId++;
-            cancelTimers();
-            stopMessage = null;
+            cancelNext();
             if (overlay && status) { status.text = message; draw(); }
         }
     }
 }
+
+EasyAwaken.install();

@@ -1,6 +1,5 @@
 package {
     import flash.display.Sprite;
-    import flash.utils.describeType;
     import flash.text.TextFieldType;
     import flash.events.FocusEvent;
     import flash.events.KeyboardEvent;
@@ -49,7 +48,13 @@ package {
         private static var target:int = 9;
         private static var host:Object = null;
         private static var unconfirmed:Boolean = false;
-        private static var awakenLogged:Boolean = false;
+        private static var allMode:Boolean = true;
+        private static var allTab:Sprite;
+        private static var targetTab:Sprite;
+        private static var options:Sprite;
+        private static var modeHint:TextField;
+        private static var remaining:Object = {};
+        private static var confirmedStages:Object = {};
         private static var handled:int = 0;
         private static var runItems:Array = [];
         private static var stageWarned:Boolean = false;
@@ -284,16 +289,24 @@ package {
                 text(pane, TITLE, 18, 12, 320, 26, 19);
                 pane.addChild(button("关闭", 425, 12, 54, 26, close));
 
-                text(pane, "数量", 18, 50, 40, 22);
-                pane.addChild(button("-", 60, 47, 26, 26, function(e:MouseEvent):void { if (running) return; count = Math.max(1, Math.min(maxCount(), count - 1)); refresh(); }));
-                countField = numberInput(pane, 90, 47, 60, 26);
-                countField.text = String(count);
-                pane.addChild(button("+", 152, 47, 26, 26, function(e:MouseEvent):void { if (running) return; count = Math.min(999, count + 1); refresh(); }));
-
-                text(pane, "目标", 200, 50, 40, 22);
-                pane.addChild(button("-", 242, 47, 26, 26, function(e:MouseEvent):void { if (running) return; target = Math.max(0, target - 1); refresh(); }));
-                targetField = text(pane, stageName(target), 272, 50, 70, 22);
-                pane.addChild(button("+", 344, 47, 26, 26, function(e:MouseEvent):void { if (running) return; target = Math.min(22, target + 1); refresh(); }));
+                allMode = true;
+                remaining = {};
+                allTab = button("全部可觉醒", 18, 46, 94, 26, chooseMode);
+                targetTab = button("指定阶段", 118, 46, 86, 26, chooseMode);
+                pane.addChild(allTab);
+                pane.addChild(targetTab);
+                modeHint = text(pane, "每人只升一级，消耗对应材料", 218, 49, 268, 22);
+                options = sprite();
+                options.x = 212; options.y = 46;
+                pane.addChild(options);
+                text(options, "数量", 0, 3, 34, 22);
+                options.addChild(button("-", 34, 0, 24, 26, function(e:MouseEvent):void { count = Math.max(1, count - 1); refresh(); }));
+                countField = numberInput(options, 61, 0, 40, 26);
+                options.addChild(button("+", 104, 0, 24, 26, function(e:MouseEvent):void { count = Math.min(999, count + 1); refresh(); }));
+                text(options, "目标", 137, 3, 34, 22);
+                options.addChild(button("-", 171, 0, 24, 26, function(e:MouseEvent):void { target = Math.max(1, target - 1); refresh(); }));
+                targetField = text(options, stageName(target), 199, 3, 44, 22);
+                options.addChild(button("+", 246, 0, 24, 26, function(e:MouseEvent):void { target = Math.min(22, target + 1); refresh(); }));
 
                 list = text(pane, "", 18, 86, 458, 214);
                 list.multiline = true;
@@ -307,6 +320,12 @@ package {
                 resize(null);
                 load();
             } catch (e:Error) { close(null); }
+        }
+
+        private static function chooseMode(event:MouseEvent):void {
+            if (running || pending) return;
+            allMode = event.currentTarget === allTab;
+            refresh();
         }
 
         private static function resize(event:Event):void {
@@ -333,6 +352,7 @@ package {
             }
             overlay = null; pane = null; list = null; status = null;
             runButton = null; prevButton = null; nextButton = null;
+            allTab = null; targetTab = null; options = null; modeHint = null;
             countField = null; targetField = null; matches = []; runItems = [];
         }
 
@@ -344,40 +364,39 @@ package {
             } catch (e:Error) { return null; }
         }
 
-        private static function lvOf(n:Object):int {
-            try { return int(n["levelUpgrade"]); } catch (e:Error) { return -1; }
-        }
-
-        private static function fieldsOf(o:Object):String {
-            var out:Array = [];
-            try {
-                var dt:XML = describeType(o);
-                for each (var v:XML in dt..variable) {
-                    var nm:String = String(v.@name);
-                    var val:Object = null;
-                    try { val = o[nm]; } catch (e:Error) {}
-                    if (val === null || val === undefined) continue;
-                    if (typeof val === "object") continue;
-                    out.push(nm + "=" + val);
-                }
-            } catch (e2:Error) {}
-            return out.join(" ");
-        }
-
-        // 觉醒阶段优先取 ninja.awaken 对象，取不到再退回 levelUpgrade
         private static function stageOf(n:Object):int {
-            var a:Object = null;
-            try { a = n["awaken"]; } catch (e:Error) {}
-            if (a) {
-                for each (var k:String in ["level", "awakeLevel", "awakenLevel", "stage", "value", "lv"]) {
-                    try {
-                        var v:Object = a[k];
-                        if (v !== null && v !== undefined) return int(v);
-                    } catch (e2:Error) {}
+            try {
+                var stage:Number = Number(n["levelUpgrade"]);
+                if (n["levelUpgrade"] != null && stage >= 0 && stage == int(stage)) return int(stage);
+            } catch (e:Error) {}
+            return -1;
+        }
+
+        // Match AwakeNinjaItemRender's canWakeUp tag and the native button.
+        // Return the inventory ceiling after one step, without reserving it yet.
+        private static function eligible(n:Object, budget:Object):Object {
+            try {
+                if (!n || n.hasNinja !== true || ("isOtherPlayer" in n && n.isOtherPlayer === true) ||
+                    ("isPackage" in n && n.isPackage === true) ||
+                    n.id == null || n.sequence == null || n.level == null || n.levelUpgrade == null) return null;
+                var a:Object = n.awaken;
+                if (!a || a.need_level == null || a.max_awake_level == null ||
+                    !(n.level >= a.need_level) || !(n.levelUpgrade >= 0 && n.levelUpgrade < a.max_awake_level)) return null;
+                var items:Object = a.itemInfoList;
+                if (!items || !(items.length > 0)) return null;
+                var next:Object = {};
+                for (var i:int = 0; i < items.length; i++) {
+                    var item:Object = items[i];
+                    if (!item || !(item.itemId > 0) || item.hasNum == null || !(item.needNum > 0)) return null;
+                    var key:String = String(item.itemId);
+                    var available:Number = Number(item.hasNum);
+                    if (key in budget) available = Math.min(available, budget[key]);
+                    if (key in next) available = Math.min(available, next[key]);
+                    if (!(available >= item.needNum)) return null;
+                    next[key] = available - item.needNum;
                 }
-                if (!awakenLogged) { awakenLogged = true; log("awaken fields: " + fieldsOf(a)); }
-            }
-            return lvOf(n);
+                return next;
+            } catch (e:Error) { return null; }
         }
 
         private static function byId(id:Object):Object {
@@ -397,24 +416,25 @@ package {
             try { d = m["allNinjaInfo"]; } catch (e:Error) {}
             if (!d) { status.text = "忍者数据尚未加载"; draw(); return; }
             var all:Array = [];
+            var seen:Object = {};
             for (var k:Object in d) {
                 var n:Object = null;
                 try { n = d[k]; } catch (e2:Error) {}
-                if (!n) continue;
-                if (n["hasNinja"] !== true) continue;
-                if (n["isOtherPlayer"] === true) continue;
-                if (n["isPackage"] === true) continue;
-                if (stageOf(n) < 0) continue;
-                if (stageOf(n) >= target) continue;
+                if (!eligible(n, remaining)) continue;
+                var seq:String = String(n.sequence);
+                var stage:int = stageOf(n);
+                if (seq in seen || stage < 0 || (seq in confirmedStages && stage < confirmedStages[seq])) continue;
+                if (!allMode && stage >= target) continue;
+                seen[seq] = true;
                 all.push(n);
             }
             all.sort(function(a:Object, b:Object):int { return stageOf(a) - stageOf(b); });
             matches = all;
-            if (all.length && count > all.length) count = all.length;
+            if (!allMode && all.length && count > all.length) count = all.length;
             countField.text = String(count);
-            status.text = all.length
-                ? ("符合条件 " + all.length + " 名 · 本次处理 " + count + " · 目标 " + stageName(target))
-                : ("没有低于 " + stageName(target) + " 的已拥有忍者");
+            status.text = allMode
+                ? ("当前可觉醒 " + all.length + " 名 · 每人一次，材料不足自动跳过")
+                : ("当前可觉醒 " + all.length + " 名 · 本次最多 " + count + " 名 · 目标 " + stageName(target));
             draw();
         }
 
@@ -431,6 +451,12 @@ package {
 
         private static function draw():void {
             if (!list) return;
+            allTab.alpha = allMode ? 1 : 0.55;
+            targetTab.alpha = allMode ? 0.55 : 1;
+            options.visible = !allMode;
+            options.mouseChildren = !running;
+            options.alpha = running ? 0.55 : 1;
+            modeHint.visible = allMode;
             var lines:Array = [];
             for (var i:int = page * PAGE_SIZE; i < Math.min(matches.length, (page + 1) * PAGE_SIZE); i++) {
                 var n:Object = matches[i];
@@ -444,7 +470,7 @@ package {
             countField.type = running ? TextFieldType.DYNAMIC : TextFieldType.INPUT;
             runButton.alpha = matches.length ? 1 : 0.45;
             var t:TextField = runButton.getChildAt(0) as TextField;
-            if (t) t.text = running ? "停止" : "一键觉醒";
+            if (t) t.text = running ? "停止" : (allMode ? "全部觉醒一次" : "按目标觉醒");
         }
 
         // ------------------------------------------------------------ 执行
@@ -452,11 +478,13 @@ package {
             if (running) { stopRun("已停止"); return; }
             if (pending) { status.text = "上一条觉醒请求尚未结束，请稍候"; return; }
             if (unconfirmed) { status.text = "上次觉醒结果未确认，请刷新游戏后核对"; return; }
-            count = int(countField.text);
-            if (count < 1) { status.text = "请填写至少 1 名忍者"; return; }
+            if (!allMode) count = int(countField.text);
+            if (!allMode && count < 1) { status.text = "请填写至少 1 名忍者"; return; }
             load();                       // 开跑前按目标重建一次列表
             if (!matches.length) return;
-            runItems = matches.slice(0, count);
+            runItems = matches.slice(0, allMode ? matches.length : count).map(function(n:Object, i:int, arr:Array):Object {
+                return {id:n.id, sequence:n.sequence, stage:stageOf(n)};
+            });
             runId++;
             running = true; index = 0; handled = 0;
             draw();
@@ -541,24 +569,35 @@ package {
 
         private static function nextNinja():void {
             if (!overlay || !running) return;
-            if (index >= runItems.length) { finish("完成 · 处理 " + handled + " 名忍者"); return; }
+            if (index >= runItems.length) {
+                running = false;
+                load();
+                finish("本轮已结束 · 已检查 " + handled + " 名忍者"); return;
+            }
 
             var n:Object = byId(runItems[index]["id"]);
-            if (!n || n["hasNinja"] !== true || n["sequence"] == null ||
+            if (!n || n["sequence"] == null ||
                 n["sequence"] != runItems[index]["sequence"]) {
                 finish("忍者信息有变，请重新确认"); return;
             }
             var cur:int = stageOf(n);
             if (cur < 0) { finish("无法确认忍者等级"); return; }
-            if (cur >= target) { index++; handled++; scheduleNext(0); return; }
-            status.text = "觉醒 " + (index + 1) + "/" + runItems.length + " · " + stageName(cur) + " → " + stageName(target);
+            var seq:String = String(n.sequence);
+            if (seq in confirmedStages && cur < confirmedStages[seq]) {
+                finish("觉醒阶段尚未同步，请稍后核对"); return;
+            }
+            var afterCost:Object = eligible(n, remaining);
+            if (!afterCost || (allMode ? cur != runItems[index].stage : cur >= target)) {
+                index++; handled++; scheduleNext(0); return;
+            }
+            status.text = "觉醒 " + (index + 1) + "/" + runItems.length + " · " + stageName(cur) + " → " + stageName(allMode ? cur + 1 : target);
 
             var cmd:Object = null;
             var c:Class = clsFrom(["ninja.command.AwakenNinjaCommand",
                 "com.tencent.morefun.naruto.plugin.ninja.command.AwakenNinjaCommand"]);
             if (!c) { finish("找不到 AwakenNinjaCommand"); log("cmd class not found"); return; }
-            try { cmd = new c(); } catch (e:Error) {
-                try { cmd = new c(n["sequence"]); } catch (e2:Error) {}
+            try { cmd = new c(n["sequence"]); } catch (e:Error) {
+                try { cmd = new c(); } catch (e2:Error) {}
             }
             if (!cmd) { finish("命令构造失败"); return; }
             try {
@@ -570,11 +609,11 @@ package {
                 if (!running) return;
                 if (!ok) { finish("觉醒未成功，请刷新游戏后核对"); return; }
                 // 成功：等模型把新等级写回来再决定下一步，避免重复发命令
-                waitForLevel(index, n["id"], cur, 0);
+                waitForLevel(index, n["id"], cur, 0, afterCost, cmd);
             });
         }
 
-        private static function waitForLevel(slot:int, id:Object, before:int, tries:int):void {
+        private static function waitForLevel(slot:int, id:Object, before:int, tries:int, afterCost:Object, cmd:Object):void {
             if (nextTimer) { clearTimeout(nextTimer); nextTimer = 0; }
             var myRun:int = runId;
             nextTimer = setTimeout(function():void {
@@ -583,8 +622,22 @@ package {
                 var fresh:Object = byId(id);
                 if (fresh && fresh["sequence"] != runItems[slot]["sequence"]) { finish("忍者信息有变，请刷新游戏后核对"); return; }
                 var after:int = fresh ? stageOf(fresh) : before;
-                if (after > before) { unconfirmed = false; scheduleNext(120); return; }
-                if (tries < 10) { waitForLevel(slot, id, before, tries + 1); return; }
+                // The native response may precede the roster update. Never send
+                // another step for this ninja until the roster catches up.
+                if (allMode && fresh && after == before) {
+                    try {
+                        var result:Object = cmd.ninja;
+                        if (result && result.id == id && result.sequence == runItems[slot]["sequence"]) after = stageOf(result);
+                    } catch (e:Error) {}
+                }
+                if (after == before + 1) {
+                    for (var key:String in afterCost) remaining[key] = afterCost[key];
+                    confirmedStages[String(runItems[slot].sequence)] = after;
+                    unconfirmed = false;
+                    if (allMode) { index++; handled++; }
+                    scheduleNext(250); return;
+                }
+                if (tries < 10) { waitForLevel(slot, id, before, tries + 1, afterCost, cmd); return; }
                 finish("觉醒等级未确认，请刷新游戏后核对");
             }, 200);
         }

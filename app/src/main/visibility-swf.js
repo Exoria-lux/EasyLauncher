@@ -26,6 +26,13 @@ const teamBridge = require('./team-rounds-bridge').fixedRoundBridge(
   fs.readFileSync(path.join(__dirname, '../flash/team-dungeon.abc')));
 const fairyBridge = fs.readFileSync(path.join(__dirname, '../flash/fairy-activity.abc'));
 const festivalBridge = fs.readFileSync(path.join(__dirname, '../flash/festival-gifts.abc'));
+// 觉醒 / 突破属性是两个可选补丁：各自只带自己的 ABC，缺哪个就跳过哪个，
+// 所以任意顺序安装、只装一个或两个都装都能正常启动。
+function optionalBridge(name) {
+  try { return fs.readFileSync(path.join(__dirname, '../flash/' + name)); } catch (_) { return null; }
+}
+const awakenBridge = optionalBridge('awaken.abc');
+const breakAttrsBridge = optionalBridge('break-attrs.abc');
 function isEntryResource(value) {
   try {
     const url = new URL(value);
@@ -94,7 +101,9 @@ function injectBridge(movie, payload = bridge) {
   const escort = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.escort\0'), escortBridge]));
   const wanted = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.wanted\0'), wantedBridge]));
   const replay = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.battleReplay\0'), replayBridge]));
-  const patched = Buffer.concat([body.subarray(0, insertAt), replay, escort, wanted, befall, ranked, shop, doubleArena, arena, survival, quiz, team, sealed, boss, gvg, fairy, festival, fragments, skillScroll, movement, abc, body.subarray(insertAt)]);
+  const awaken = awakenBridge ? tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.awaken\0'), awakenBridge])) : Buffer.alloc(0);
+  const breakAttrs = breakAttrsBridge ? tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.breakAttrs\0'), breakAttrsBridge])) : Buffer.alloc(0);
+  const patched = Buffer.concat([body.subarray(0, insertAt), replay, escort, wanted, befall, ranked, shop, doubleArena, arena, survival, quiz, team, sealed, awaken, boss, gvg, fairy, festival, fragments, skillScroll, breakAttrs, movement, abc, body.subarray(insertAt)]);
   const header = Buffer.from(movie.subarray(0, 8)); header.writeUInt32LE(patched.length + 8, 4);
   return Buffer.concat([header, signature === 'CWS' ? zlib.deflateSync(patched) : patched]);
 }

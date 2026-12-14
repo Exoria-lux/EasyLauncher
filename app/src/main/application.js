@@ -360,6 +360,7 @@ function start({ app, paths, settings, resource }) {
         fragmentDetailsEnabled: () => settings.get('fragmentDetails'),
         skillTooltipScrollEnabled: () => settings.get('skillTooltipScroll'),
         combatChangeDetailsEnabled: () => settings.get('combatChangeDetails'),
+      breakAttrsEnabled: () => settings.get('assistLevels'),
         gameFrameRate: () => settings.display('gameFrameRate'),
         onFps: fps => { if (!win.isDestroyed() && fpsGuests.get(win) === guest) win.webContents.send('game-fps', guest.id, fps); },
         fairyActivityEnabled: () => false,

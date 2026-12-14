@@ -50,10 +50,10 @@ function watchGameFeatures(shop, replay, fps) {
 }
 
 // Runs in each ordinary frame's main world using fixed Flash callbacks.
-function applyVisibility(hosts, watchPotions = false, fragmentDetails = true, skillTooltipScroll = true, combatChangeDetails = true, gameFrameRate = 0, showPotionHud = false) {
+function applyVisibility(hosts, watchPotions = false, fragmentDetails = true, skillTooltipScroll = true, combatChangeDetails = true, gameFrameRate = 0, showPotionHud = false, breakAttrs = true) {
   if (!hosts.includes(location.hostname)) return [];
   const key = '__easyLauncherVisibility1';
-  const state = window[key] || (window[key] = { fragments: new WeakMap(), skillScroll: new WeakMap(), combatChange: new WeakMap(), gameFrameRate: new WeakMap() });
+  const state = window[key] || (window[key] = { fragments: new WeakMap(), skillScroll: new WeakMap(), combatChange: new WeakMap(), gameFrameRate: new WeakMap(), breakAttrs: new WeakMap() });
   const results = [];
   let ready = false, settled = true;
   for (const movie of document.querySelectorAll('object,embed')) {
@@ -61,6 +61,10 @@ function applyVisibility(hosts, watchPotions = false, fragmentDetails = true, sk
       if (typeof movie.easyVisibilityReady !== 'function' || movie.easyVisibilityReady() !== 'EasyLauncher.visibility.1') continue;
       if (typeof movie.easyCombatChangeDetails === 'function' && state.combatChange.get(movie) !== combatChangeDetails) {
         if (movie.easyCombatChangeDetails(combatChangeDetails) === true) state.combatChange.set(movie, combatChangeDetails);
+        else settled = false;
+      }
+      if (typeof movie.easyBreakAttrs === 'function' && state.breakAttrs.get(movie) !== breakAttrs) {
+        if (movie.easyBreakAttrs(breakAttrs) === true) state.breakAttrs.set(movie, breakAttrs);
         else settled = false;
       }
       if (typeof movie.easySkillTooltipScroll === 'function' && state.skillScroll.get(movie) !== skillTooltipScroll) {
@@ -107,6 +111,7 @@ class PlayerVisibility {
     this.fragmentDetailsEnabled = options.fragmentDetailsEnabled || (() => true);
     this.skillTooltipScrollEnabled = options.skillTooltipScrollEnabled || (() => true);
     this.combatChangeDetailsEnabled = options.combatChangeDetailsEnabled || (() => true);
+    this.breakAttrsEnabled = options.breakAttrsEnabled || (() => true);
     this.gameFrameRate = options.gameFrameRate || (() => 0);
     this.api = contents.debugger;
     this.hosts = options.hosts || HOSTS; this.contexts = new Set(); this.busy = false; this.revision = 0; this.stopped = false;
@@ -451,7 +456,8 @@ class PlayerVisibility {
           if (revision !== this.revision || this.stopped) break;
           const args = [this.hosts, watchPotions && this.potionContexts.has(contextId),
             this.fragmentDetailsEnabled() && (!this.waitForLogin || this.loginConfirmed), this.skillTooltipScrollEnabled(),
-            this.combatChangeDetailsEnabled(), this.gameFrameRate(), showPotionHud];
+            this.combatChangeDetailsEnabled(), this.gameFrameRate(), showPotionHud,
+            this.breakAttrsEnabled() && (!this.waitForLogin || this.loginConfirmed)];
           const response = await this.api.sendCommand('Runtime.evaluate', {
             contextId, returnByValue: true,
             expression: '(' + applyVisibility.toString() + ')(' + args.map(JSON.stringify).join(',') + ')'

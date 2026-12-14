@@ -17,9 +17,11 @@ const { battleUnitPattern, isBattleUnitResource, patchBattleUnitDetails } = requ
 const { madaraEffectPatterns, isMadaraEffectResource, MADARA_EFFECT_MAX, patchMadaraEffect } = require('./madara-effect-swf');
 const { patchWeaponTraining } = require('./weapon-training-swf');
 const { patchActivityCode } = require('./activity-code-swf');
+const { MAP_PATTERNS, isMapResource, patchMapImage } = require('./map-resource');
 
-const targetResource = url => isEntryResource(url) || isCoreFrameRateResource(url) || isHuntLifeResource(url) || isDamoResource(url) || isRankingStoreResource(url) || isJigsawResource(url) || isFashionResource(url) || isAssistResource(url) || isMapPlayerResource(url) || isSecretRollResource(url) || isFilteredPracticeResource(url) || isMeowQuizResource(url) || isMailboxResource(url) || isPeinEffectResource(url) || isBattleUnitResource(url) || isMadaraEffectResource(url);
+const targetResource = url => isEntryResource(url) || isCoreFrameRateResource(url) || isHuntLifeResource(url) || isDamoResource(url) || isRankingStoreResource(url) || isJigsawResource(url) || isFashionResource(url) || isAssistResource(url) || isMapPlayerResource(url) || isSecretRollResource(url) || isFilteredPracticeResource(url) || isMeowQuizResource(url) || isMailboxResource(url) || isPeinEffectResource(url) || isBattleUnitResource(url) || isMadaraEffectResource(url) || isMapResource(url);
 const patchResource = (bytes, url, enabled) => {
+  if (isMapResource(url)) return patchMapImage(bytes, url, enabled);
   if (isMadaraEffectResource(url)) return patchMadaraEffect(bytes, url);
   if (isBattleUnitResource(url)) return patchBattleUnitDetails(bytes, enabled('battleStatusDisplay'));
   if (isPeinEffectResource(url)) return patchPeinEffect(bytes);
@@ -79,7 +81,8 @@ class VisibilityResource {
       '*://res.huoying.qq.com/*/flash/secretRoll/SecretRollPlugin.swf*',
       '*://res.huoying.qq.com/*/flash/knowledgeTest/KnowledgeTestPlugin.swf*',
       '*://res.huoying.qq.com/*/flash/ninja/NinjaPlugin.swf*',
-      '*://res.huoying.qq.com/*/flash/mail/MailPlugin.swf*'
+      '*://res.huoying.qq.com/*/flash/mail/MailPlugin.swf*',
+      ...MAP_PATTERNS
     ] } = {}) {
     this.contents = contents; this.log = log; this.target = target; this.patch = patch; this.pending = new Set();
     this.api = contents.debugger; this.stopped = false;
@@ -138,6 +141,7 @@ class VisibilityResource {
       const patched = await this.patch(bytes, request.request.url, this.enabled);
       if (this.stopped || this.contents.isDestroyed()) return;
       if (!patched) {
+        if (isMapResource(request.request.url)) return; // 地图未命中素材或开关关闭 → 静默使用原图
         const resourcePath = new URL(request.request.url).pathname;
         this.log(feature + '：游戏资源版本未适配，保留原资源 ' + resourcePath);
         return;

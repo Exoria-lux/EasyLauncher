@@ -19,6 +19,7 @@ const { gameLocation, normalizeUin } = require('./credentials');
 const MERCHANT_BINDING = 'easyLauncherMerchantPurchase';
 const MERCHANT_PREFERENCE_BINDING = 'easyLauncherMerchantPreference';
 const FEATURE_BINDING = 'easyLauncherGameFeature';
+const COMBAT_POWER_BINDING = 'easyLauncherCombatPower';
 const MAX_INITIALIZATION_CHECKS = 40;
 const POTION_HUD_DELAY = 5000;
 const POTION_HUD_WAIT = 30000;
@@ -53,7 +54,7 @@ function watchGameFeatures(shop, replay, fps) {
 function applyVisibility(hosts, watchPotions = false, fragmentDetails = true, skillTooltipScroll = true, combatChangeDetails = true, gameFrameRate = 0, showPotionHud = false) {
   if (!hosts.includes(location.hostname)) return [];
   const key = '__easyLauncherVisibility1';
-  const state = window[key] || (window[key] = { fragments: new WeakMap(), skillScroll: new WeakMap(), combatChange: new WeakMap(), gameFrameRate: new WeakMap() });
+  const state = window[key] || (window[key] = { fragments: new WeakMap(), skillScroll: new WeakMap(), combatChange: new WeakMap(), gameFrameRate: new WeakMap(), combatPower: null });
   const results = [];
   let ready = false, settled = true;
   for (const movie of document.querySelectorAll('object,embed')) {
@@ -62,6 +63,16 @@ function applyVisibility(hosts, watchPotions = false, fragmentDetails = true, sk
       if (typeof movie.easyCombatChangeDetails === 'function' && state.combatChange.get(movie) !== combatChangeDetails) {
         if (movie.easyCombatChangeDetails(combatChangeDetails) === true) state.combatChange.set(movie, combatChangeDetails);
         else settled = false;
+      }
+      // The day's gain is kept by the launcher: the movie only reports each change of
+      // the current combat power, so the game's limited record list is not involved.
+      if (combatChangeDetails && typeof movie.easyCombatPower === 'function' && state.combatPower !== movie) {
+        window.easyReportCombatPower = window.easyReportCombatPower || (json => {
+          try { json = JSON.stringify({ ...JSON.parse(json), url: location.href }); } catch (_) {}
+          window.easyLauncherCombatPower(json);
+        });
+        try { state.combatPower = movie.easyCombatPower('watch', '') === 'ok' ? movie : null; }
+        catch (_) { state.combatPower = null; }
       }
       if (typeof movie.easySkillTooltipScroll === 'function' && state.skillScroll.get(movie) !== skillTooltipScroll) {
         if (movie.easySkillTooltipScroll(skillTooltipScroll) === true) state.skillScroll.set(movie, skillTooltipScroll);
@@ -114,6 +125,11 @@ class PlayerVisibility {
     this.initializationChecks = 0;
     this.readyContexts = new Set();
     this.featureContexts = new Map();
+    this.probeContexts = new Set();
+    this.combatPowerKeys = new Map();
+    this.combatPowerWarned = false;
+    this.combatPowerKey = options.combatPowerKey || (() => '');
+    this.onCombatPowerGain = options.onCombatPowerGain || (() => {});
     this.featureAttempts = 0;
     this.shopEnabled = options.shopEnabled || (() => false);
     this.replayEnabled = options.replayEnabled || (() => false);
@@ -176,6 +192,8 @@ class PlayerVisibility {
         this.potionContexts.delete(params.executionContextId);
         this.potionGameContexts.delete(params.executionContextId);
         this.merchantContexts.delete(params.executionContextId);
+        this.probeContexts.delete(params.executionContextId);
+        this.combatPowerKeys.delete(params.executionContextId);
         this.readyContexts.delete(params.executionContextId);
         this.featureContexts.delete(params.executionContextId);
         if (this.shopContext === params.executionContextId) this.resetShopWatch();
@@ -191,6 +209,8 @@ class PlayerVisibility {
         this.potionContexts.clear();
         this.potionGameContexts.clear();
         this.merchantContexts.clear();
+        this.probeContexts.clear();
+        this.combatPowerKeys.clear();
         this.contexts.clear(); this.readyContexts.clear(); this.loginConfirmed = false;
         this.revision++; this.startPolling();
       }
@@ -203,6 +223,10 @@ class PlayerVisibility {
       if (method === 'Runtime.bindingCalled' && params.name === MERCHANT_PREFERENCE_BINDING &&
         this.merchantContexts.has(params.executionContextId) && this.watchMerchantPurchases()) {
         this.saveMerchantPreference(params);
+      }
+      if (method === 'Runtime.bindingCalled' && params.name === COMBAT_POWER_BINDING &&
+        this.probeContexts.has(params.executionContextId) && this.combatChangeDetailsEnabled()) {
+        this.onCombatPower(params);
       }
       if (method === 'Runtime.bindingCalled' && params.name === FEATURE_BINDING &&
         this.readyContexts.has(params.executionContextId) && this.featureContexts.has(params.executionContextId)) {
@@ -245,6 +269,29 @@ class PlayerVisibility {
     if (this.shopContext === undefined) return;
     this.shopContext = undefined;
     this.onShopVisibility(false);
+  }
+  // The movie reports its character and then every change of the current combat
+  // power; the launcher only writes them down, each login starts from zero.
+  onCombatPower(params) {
+    if (typeof params.payload !== 'string' || params.payload.length > 8192) return;
+    let event;
+    try { event = JSON.parse(params.payload); } catch (_) { return; }
+    if (!event || typeof event !== 'object') return;
+    const contextId = params.executionContextId;
+    if (event.kind === 'probe') { this.log('战力增幅：' + String(event.text || '').slice(0, 2000)); return; }
+    if (event.kind === 'hello') {
+      const key = this.combatPowerKey(event.uin, event.url);
+      if (!key) {
+        if (!this.combatPowerWarned) { this.combatPowerWarned = true; this.log('战力增幅：无法识别当前角色，本次不记录'); }
+        return;
+      }
+      this.combatPowerKeys.set(contextId, key);
+      return;
+    }
+    const key = this.combatPowerKeys.get(contextId);
+    if (!key) return;
+    if (event.kind === 'reset') { this.log('战力增幅：已进入新的游戏日，记录已清空'); return; }
+    if (event.kind === 'gain') this.onCombatPowerGain(key, event);
   }
   updateFeatureWatches() {
     if (!this.shopEnabled()) this.resetShopWatch();
@@ -449,6 +496,12 @@ class PlayerVisibility {
             } catch (_) { /* Navigation can destroy the context before the binding is installed. */ }
           }
           if (revision !== this.revision || this.stopped) break;
+          if (this.combatChangeDetailsEnabled() && !this.probeContexts.has(contextId)) {
+            try {
+              await this.api.sendCommand('Runtime.addBinding', { name: COMBAT_POWER_BINDING, executionContextId: contextId });
+              if (!this.stopped && this.contexts.has(contextId)) this.probeContexts.add(contextId);
+            } catch (_) { /* Navigation can destroy the context before the binding is installed. */ }
+          }
           const args = [this.hosts, watchPotions && this.potionContexts.has(contextId),
             this.fragmentDetailsEnabled() && (!this.waitForLogin || this.loginConfirmed), this.skillTooltipScrollEnabled(),
             this.combatChangeDetailsEnabled(), this.gameFrameRate(), showPotionHud];
@@ -470,6 +523,7 @@ class PlayerVisibility {
             if (results.includes('potion-listening')) this.log('体力药水日志：背包监听已就绪');
             if (results.includes('frame-rate-unavailable')) this.log('游戏帧率：无法调整游戏帧率，可刷新游戏标签后重试');
             if (results.includes('fragments-ready')) this.log('碎片明细：礼包说明监听已就绪');
+
             if (results.includes('potion-ready')) potionReady = true;
             if (results.includes('potion-hud-pending')) potionHudPending = true;
             if (results.includes('player-ready')) {

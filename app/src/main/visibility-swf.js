@@ -51,7 +51,7 @@ function readMovie(movie) {
 function injectBridge(movie, payload = bridge) {
   const { body, signature } = readMovie(movie);
   const rectBytes = Math.ceil((5 + (body[0] >> 3) * 4) / 8);
-  let cursor = rectBytes + 4, insertAt = -1, as3 = false, ended = false;
+  let cursor = rectBytes + 4, insertAt = -1, as3 = false, ended = false, hasVisibility = false, hasChat = false;
   while (cursor + 2 <= body.length) {
     const start = cursor, header = body.readUInt16LE(cursor); cursor += 2;
     const code = header >> 6;
@@ -62,7 +62,9 @@ function injectBridge(movie, payload = bridge) {
     if (code === 82) {
       if (size < 5 || body.indexOf(0, cursor + 4) >= cursor + size ||
           body.indexOf(0, cursor + 4) < 0) throw new Error('Invalid ABC tag');
-      if (body.subarray(cursor + 4, cursor + size).includes(Buffer.from('EasyLauncher.visibility\0'))) return movie;
+      const content = body.subarray(cursor + 4, cursor + size);
+      if (content.includes(Buffer.from('EasyLauncher.visibility\0'))) hasVisibility = true;
+      if (content.includes(Buffer.from('EasyLauncher.chatCollapse\0'))) hasChat = true;
       if (insertAt < 0) insertAt = start;
     }
     cursor += size;
@@ -70,6 +72,7 @@ function injectBridge(movie, payload = bridge) {
   }
   if (!ended || cursor !== body.length) throw new Error('Invalid SWF end');
   if (!as3 || insertAt < 0) throw new Error('Expected AS3 entry movie');
+  if (hasVisibility && hasChat) return movie;
   // Eager ABC executes its fixed callback registration before the original game scripts.
   const abc = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.visibility\0'), payload]));
   const movement = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.movementInterpolation\0'), movementBridge]));
@@ -96,7 +99,13 @@ function injectBridge(movie, payload = bridge) {
   const escort = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.escort\0'), escortBridge]));
   const wanted = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.wanted\0'), wantedBridge]));
   const replay = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.battleReplay\0'), replayBridge]));
-  const patched = Buffer.concat([body.subarray(0, insertAt), replay, escort, wanted, befall, ranked, shop, doubleArena, arena, survival, quiz, team, sealed, boss, gvg, fairy, festival, fragments, skillScroll, movement, chatCollapse, abc, body.subarray(insertAt)]);
+  const additions = hasVisibility ? [chatCollapse] :
+    [replay, escort, wanted, befall, ranked, shop, doubleArena, arena, survival, quiz, team, sealed, boss, gvg, fairy, festival, fragments, skillScroll, movement];
+  if (!hasVisibility) {
+    if (!hasChat) additions.push(chatCollapse);
+    additions.push(abc);
+  }
+  const patched = Buffer.concat([body.subarray(0, insertAt), ...additions, body.subarray(insertAt)]);
   const header = Buffer.from(movie.subarray(0, 8)); header.writeUInt32LE(patched.length + 8, 4);
   return Buffer.concat([header, signature === 'CWS' ? zlib.deflateSync(patched) : patched]);
 }

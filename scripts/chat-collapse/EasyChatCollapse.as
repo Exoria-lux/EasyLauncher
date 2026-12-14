@@ -39,16 +39,17 @@ package {
 
         private static function queue(view:DisplayObject):void {
             if (seen[view]) return;
-            seen[view] = true;
             setTimeout(collapse, 0, view);
         }
 
         private static function collapse(view:DisplayObject):void {
-            if (!view.stage) return;
+            if (seen[view] || !view.stage) return;
             try {
                 var ui:Object = Object(view)["chatUI"];
                 var button:Object = ui ? ui["hideInputBarBtn"] : null;
-                if (button && button.visible) button.dispatchEvent(new MouseEvent(MouseEvent.CLICK));
+                if (!button) return;
+                if (button.visible) button.dispatchEvent(new MouseEvent(MouseEvent.CLICK));
+                seen[view] = true;
             } catch (error:Error) {}
         }
     }

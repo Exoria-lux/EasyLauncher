@@ -21,7 +21,13 @@ try {
     source: crypto.createHash('sha256').update(fs.readFileSync(source)).digest('hex'),
     abc: fs.readFileSync(abc).toString('base64'),
   };
-  fs.writeFileSync(output, JSON.stringify(payload, null, 2) + '\r\n');
+  const temporary = output + '.' + process.pid + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(payload, null, 2) + '\r\n', { flag: 'wx' });
+    fs.renameSync(temporary, output);
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }

@@ -140,12 +140,16 @@ class VisibilityResource {
       // 关闭美化时直接放行，避免读取并复制地图响应体到主进程
       if (map && !this.enabled('mapBeauty')) return;
       if (!this.target(request.request.url) || request.responseStatusCode !== 200 || request.responseErrorReason) return;
-      const declared = (request.responseHeaders || []).find(h => h.name.toLowerCase() === 'content-length');
-      if (declared && Number(declared.value) > sizeLimit) return;
-      const body = await api.sendCommand('Fetch.getResponseBody', { requestId: id });
-      if (this.stopped || this.contents.isDestroyed()) return;
-      if (body.body.length > sizeLimit * (body.base64Encoded ? 1.34 : 1)) return;
-      const bytes = Buffer.from(body.body, body.base64Encoded ? 'base64' : 'utf8');
+      // Map selection needs only the URL. Never buffer the remote image.
+      let bytes = null;
+      if (!map) {
+        const declared = (request.responseHeaders || []).find(h => h.name.toLowerCase() === 'content-length');
+        if (declared && Number(declared.value) > sizeLimit) return;
+        const body = await api.sendCommand('Fetch.getResponseBody', { requestId: id });
+        if (this.stopped || this.contents.isDestroyed()) return;
+        if (body.body.length > sizeLimit * (body.base64Encoded ? 1.34 : 1)) return;
+        bytes = Buffer.from(body.body, body.base64Encoded ? 'base64' : 'utf8');
+      }
       const patched = await this.patch(bytes, request.request.url, this.enabled);
       if (this.stopped || this.contents.isDestroyed()) return;
       if (!patched) {

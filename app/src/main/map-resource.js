@@ -112,8 +112,9 @@ function randomIndex(mod) {
 
 function readFile(file) {
   try {
+    if (fs.statSync(file).size > MAP_IMAGE_MAX) return null;
     const buf = fs.readFileSync(file);
-    return buf && buf.length ? buf : null;
+    return buf && buf.length && buf.length <= MAP_IMAGE_MAX ? buf : null;
   } catch (_) { return null; }
 }
 

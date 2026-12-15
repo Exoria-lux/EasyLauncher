@@ -110,3 +110,13 @@ test('同一地图每次进入都会重新随机，不再固定为同一张图',
   }
   assert.ok(seen.size > 1, '同一 URL 多次请求应出现不同图片，实际只有 ' + seen.size + ' 种');
 });
+
+test('地图替换只依赖 URL，跳过过大的本地素材', t => {
+  const base = makeBase({'map-resources/battle/1.jpg':'small'});
+  t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
+  mapResource.initialize(base);
+  const url = CLIENT + '/assets/battle/scene/1.jpg';
+  assert.equal(mapResource.patchMapImage(null,url,()=>true).toString(),'small');
+  fs.truncateSync(path.join(base,'map-resources/battle/1.jpg'),mapResource.MAP_IMAGE_MAX+1);
+  assert.equal(mapResource.patchMapImage(null,url,()=>true),null);
+});

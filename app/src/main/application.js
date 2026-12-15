@@ -9,7 +9,8 @@ const BossKey = require('./boss-key');
 const { GameRenderScale } = require('./game-render-scale');
 const { AudioVolume } = require('./audio-volume');
 const { Vault, protectWindows } = require('./vault');
-const { gameLocation } = require('./credentials');
+const { gameLocation, normalizeUin } = require('./credentials');
+const { isReturnPage } = require('./session-refresh');
 const { OfficialSessions } = require('./official-sessions');
 const { Accounts } = require('./accounts');
 const { resolveAccountZone } = require('./account-zones');
@@ -59,6 +60,7 @@ function start({ app, paths, settings, resource }) {
   const selectedGuests = new Map();
   const visibleGuests = new WeakMap();
   const loginContexts = new WeakMap();
+  const confirmedEntries = new WeakMap();
   const hostGeneration = new WeakMap();
   let recorder;
   const rounds=new (require('./activity-round').ActivityRounds)(path.join(paths.root,'activity-taps.json'));
@@ -289,6 +291,14 @@ function start({ app, paths, settings, resource }) {
         try { return new URL(url).hostname || '无主机名'; } catch (_) { return '无主机名'; }
       };
       guest.on('did-start-navigation', (_event, url, inPage, isMainFrame) => {
+        if (isMainFrame && !inPage && !isReturnPage(url)) {
+          const previous = confirmedEntries.get(guest);
+          if (previous?.offered && !win.isDestroyed()) {
+            previous.offered = false;
+            win.webContents.send('reentry-offer', guest.id, null);
+          }
+          if (!gameLocation(url)) confirmedEntries.delete(guest);
+        }
         if (isMainFrame && !inPage && loginContext.remembered &&
             !(loginContext.qq && gameLocation(url)?.zone === loginContext.zone)) {
           if (!officialSessions.markUnverified(loginContext, guest)) guest.stop();
@@ -296,6 +306,17 @@ function start({ app, paths, settings, resource }) {
         if (isMainFrame && !inPage) log(`游戏标签 ${guest.id}：开始加载 ${pageHost(url)}`);
       });
       guest.on('did-navigate', (_event, url) => {
+        if (!isReturnPage(url) && !gameLocation(url)) confirmedEntries.delete(guest);
+        const previous = confirmedEntries.get(guest);
+        if (previous && !previous.offered && isReturnPage(url) && !loginContext.revoked && !win.isDestroyed() &&
+            loginContext.unverified.has(guest) && loginContext.unverified.size === 1 && loginContext.uses === 1) {
+          const card = accounts.findZone(previous.qq, previous.zone);
+          if (card && card.heldPartition === loginContext.partition) {
+            previous.offered = true;
+            win.webContents.send('reentry-offer', guest.id, card.id);
+            log('角色重进：已返回官网，等待用户选择');
+          }
+        }
         if (!fallback || loginContext.revoked || guest.isDestroyed()) return;
         const entry = fallback(url);
         if (entry) {
@@ -413,7 +434,29 @@ function start({ app, paths, settings, resource }) {
         };
         require('./guest-listeners').listenUntilDestroyed(guest, cookieEvents, 'changed', onCookieChanged);
       }
-      attachLoginMemory(guest, (qq, zone, name, matched, route) => officialSessions.confirm(loginContext, qq, zone, name, matched, guest, route), log, {
+      attachLoginMemory(guest, (qq, zone, name, matched, route) => {
+        const source = loginContext.returnFrom;
+        const oldGuest = source && [...source.unverified][0];
+        const confirmed = officialSessions.confirm(loginContext, qq, zone, name, () => {
+          confirmedEntries.set(guest, { qq, zone, route });
+          matched();
+        }, guest, route);
+        // Only close the original return page after the replacement binding has committed.
+        const previous = oldGuest && confirmedEntries.get(oldGuest);
+        if (confirmed && source?.revoked && !loginContext.returnFrom && !win.isDestroyed() &&
+            oldGuest && !oldGuest.isDestroyed() && previous?.qq === qq && previous.zone === zone &&
+            isReturnPage(oldGuest.getURL())) {
+          const complete = () => {
+            if (!win.isDestroyed() && !oldGuest.isDestroyed() && !guest.isDestroyed() &&
+                !loginContext.revoked && roleActive && confirmedEntries.get(oldGuest) === previous &&
+                isReturnPage(oldGuest.getURL()) && !oldGuest.isLoadingMainFrame())
+              win.webContents.send('reentry-complete', oldGuest.id, guest.id);
+          };
+          if (oldGuest.isLoadingMainFrame()) oldGuest.once('did-stop-loading', complete);
+          else complete();
+        }
+        return confirmed;
+      }, log, {
         confirmLogin: () => { const controller = visibilityControllers.get(guest); return !!controller && !loginContext.revoked && controller.hasPlayerModel(); },
         onLoginSaved: () => {
           if (loginContext.remembered && !loginContext.switchingZone && !loginContext.revoked && loginContext.qq) {
@@ -1173,9 +1216,23 @@ function start({ app, paths, settings, resource }) {
       if ((accountId || target) && !card) throw new Error('账号卡不存在');
       const entry = settings.get('gameEntry') === 'qqgame' ? QQGAME : OFFICIAL;
       const loginMode = mode === undefined && settings.get('rememberOfficialLogin') ? 'remember' : mode;
-      const plan = officialSessions.prepare(win, tabId, card, destination || card, loginMode, entry, requestSerial);
+      const sourceId = mode?.reentryGuest;
+      let plan;
+      if (sourceId !== undefined) {
+        const guest = [...(guests.get(win) || [])].find(item => !item.isDestroyed() && item.id === sourceId);
+        const previous = guest && confirmedEntries.get(guest);
+        if (!previous || !card || target || win.webContents !== event.sender || selectedGuests.get(win) !== sourceId ||
+            previous.qq !== normalizeUin(card.qq) || previous.zone !== card.zoneId || !isReturnPage(guest.getURL()))
+          throw Error('请在转职后返回官网的原角色标签重进');
+        plan = officialSessions.prepareReentry(win, tabId, card, loginContexts.get(guest), guest);
+      } else {
+        plan = officialSessions.prepare(win, tabId, card, destination || card, loginMode, entry, requestSerial);
+      }
       if (!plan.chooseLogin) {
-        await officialSessions.restoreTicket(win, tabId);
+        const restored = sourceId === undefined ? await officialSessions.restoreTicket(win, tabId) :
+          await officialSessions.restoreReentry(win, tabId);
+        if (sourceId !== undefined) log(restored ? '角色重进：新标签已恢复原角色会话，等待官方验证' :
+          '角色重进：没有可恢复的会话，等待官方验证');
         if (win.isDestroyed() || hostGeneration.get(win) !== generation) {
           officialSessions.cancel(win, tabId);
           throw new Error('游戏窗口已关闭或重新加载');
@@ -1186,6 +1243,8 @@ function start({ app, paths, settings, resource }) {
     on('cancel-account-tab', (event, tabId) => officialSessions.cancel(BrowserWindow.fromWebContents(event.sender), tabId));
     handle('refresh-game', require('./session-refresh').createRefreshHandler({
       log,
+      reentryRole: guest => confirmedEntries.get(guest),
+      lookupCard: id => accounts.pick(id),
       resolve(event, id) {
         if (event.sender.isDestroyed()) return;
         const win = BrowserWindow.fromWebContents(event.sender);

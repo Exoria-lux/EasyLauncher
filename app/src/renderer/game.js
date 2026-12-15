@@ -435,7 +435,70 @@
 
     const recoveryBar=document.getElementById('recoveryBar');
     const activeTab=()=>tabs.find(tab=>tab.id===activeTabId);
+    const reentryBar = document.getElementById('reentry-bar');
+    function renderReentry() {
+      const tab = activeTab();
+      const card = tab?._reentryCard && accounts.find(item => item.id === tab._reentryCard);
+      const show = card && tab._pendingConfirmation && !tab._authenticated && !tab._revoked &&
+        !tab._loadError && !tab.recovery?.state && tab._lastConfirmed && window.EasyAccountCards.qq(tab._lastConfirmed.qq) === window.EasyAccountCards.qq(card.qq) &&
+        tab._lastConfirmed.zoneId === card.zoneId;
+      if (show) reentryBar.querySelector('span').textContent = '已返回登录页，是否重新进入 ' + card.zoneId + ' 区？';
+      if (reentryBar.hidden === !!show) {
+        reentryBar.hidden = !show;
+        syncGuestResize();
+      }
+    }
+    function requestReentry(cardId) {
+      const tab = activeTab();
+      const card = accounts.find(item => item.id === cardId);
+      const reentryGuest = guestIdFor(tab);
+      if (!card || !reentryGuest || !tab._pendingConfirmation || tab._revoked || tab._authenticated ||
+          tab._returnCard !== cardId || !tab._lastConfirmed || window.EasyAccountCards.qq(tab._lastConfirmed.qq) !== window.EasyAccountCards.qq(card.qq) || tab._lastConfirmed.zoneId !== card.zoneId) return;
+      let existing = tabs.find(item => item._reentrySource === tab.id && !item._revoked);
+      if (existing?._loadError && !existing._webview && !existing._preparing) {
+        removeTab(existing.id);
+        if (!tabs.includes(existing)) existing = null;
+      }
+      if (!existing && tabs.length >= 9) { window.alert('最多允许九个游戏标签页，请先关闭多余标签'); return; }
+      tab._reentryCard = null;
+      renderReentry();
+      if (existing) {
+        switchTab(existing.id);
+        if (existing._loadError && existing._webview) {
+          watchGameLoad(existing);
+          existing._webview.reload();
+        }
+      } else {
+        const next = addTab(accountTabName(card), card, { reentryGuest });
+        if (next) next._reentrySource = tab.id;
+      }
+      setSidebar(null);
+    }
+    document.getElementById('reentry-now').onclick = () => requestReentry(activeTab()?._reentryCard);
+    document.getElementById('reentry-later').onclick = () => {
+      const tab = activeTab();
+      if (tab) tab._reentryCard = null;
+      renderReentry();
+    };
+    ipcRenderer.on('reentry-offer', (_event, id, cardId) => {
+      const tab = tabs.find(item => guestIdFor(item) === id);
+      if (!tab) return;
+      tab._returnCard = cardId;
+      tab._reentryCard = cardId;
+      if (openSidebar === 'accounts') renderAccountSidebar();
+      if (cardId && !accounts.some(item => item.id === cardId)) window.gameAPI.getAccounts();
+      renderReentry();
+    });
+    ipcRenderer.on('reentry-complete', (_event, oldId, newId) => {
+      const old = tabs.find(item => guestIdFor(item) === oldId);
+      const next = tabs.find(item => guestIdFor(item) === newId);
+      if (!old?._revoked || old._authenticated || old._pendingConfirmation ||
+          !next?._authenticated || next._revoked || next._reentrySource !== old.id) return;
+      if (activeTab() === old) switchTab(next.id);
+      removeTab(old.id);
+    });
     function renderRecovery(){
+      renderReentry();
       const state=activeTab()?.recovery?.state;
       recoveryBar.hidden=!state;
       recoveryBar.firstElementChild.textContent=state?.text || '';
@@ -624,7 +687,7 @@
     }
 
     // 添加标签
-    function addTab(name, account) {
+    function addTab(name, account, mode) {
       if (!currentGame) return;
       tabCounter++;
       const tab = {
@@ -640,7 +703,7 @@
 
       tabs.push(tab);
       if (openSidebar === 'accounts') renderAccountSidebar();
-      createWebview(tab);
+      createWebview(tab, mode);
       switchTab(tab.id);
       renderTabs();
 
@@ -717,6 +780,7 @@
       const nextTab = tabs.find(t => t.id === tabId);
 
       activeTabId = tabId;
+      renderReentry();
       if (!fpsBadge.hidden) showFps(null);
       syncSpeedDisplay();
 
@@ -736,6 +800,7 @@
       refreshMapPlayers();
       renderTabs();
       syncGuestResize();
+      if (openSidebar === 'accounts') renderAccountSidebar();
     }
 
     // 渲染标签（侧边栏 + 顶部任务栏）
@@ -1075,8 +1140,8 @@
         for (const id of selectedCards) if (!accounts.some(a => a.id === id)) selectedCards.delete(id);
       }
       const focusedCard = document.activeElement?.dataset?.choose;
-      accountListElement.innerHTML = window.EasyAccountCards.groupHtml(accountGroups, accounts, accountGroupCollapseOverrides,
-        { tabs, search, selected:selectedCards });
+      window.EasyAccountCards.renderGroups(accountListElement, accountGroups, accounts, accountGroupCollapseOverrides,
+        { tabs, search, selected:selectedCards, active:activeTab() });
       if (focusedCard) {
         const inputs = accountListElement.querySelectorAll('input[data-choose]');
         Array.from(inputs).find(input => input.dataset.choose === focusedCard)?.focus({preventScroll:true});
@@ -1510,6 +1575,8 @@
     document.getElementById('account-sidebar-list').addEventListener('click', (e) => {
       const target = e.target;
 
+      const reenter = target.closest('[data-reenter]');
+      if (reenter) { requestReentry(reenter.dataset.reenter); return; }
       const powerButton = target.closest('[data-power-id]');
       if (powerButton) {
         showWeeklyPower(accounts.find(card => card.id === powerButton.dataset.powerId));
@@ -1566,6 +1633,7 @@
     // IPC 事件监听
     ipcRenderer.on('accounts-update', (event, accountList, groups) => {
       accounts = accountList || [];
+      renderReentry();
       accountGroups = groups || [];
       // Pending fill timers hold references to their launch objects. Refresh just
       // the password by QQ, without changing a live tab's identity or target zone.
@@ -1682,6 +1750,11 @@
       tab._pendingConfirmation = !!pending;
       tab._authenticated = !!identity;
       tab._identity = identity || null;
+      // Pending navigation clears live identity, but the original card can still request re-entry.
+      if (revoked) tab._lastConfirmed = null;
+      else if (identity) tab._lastConfirmed = identity;
+      if (identity || revoked) tab._returnCard = tab._reentryCard = null;
+      renderReentry();
       if (openSidebar === 'accounts') renderAccountSidebar();
       if (guestId === activeGuestId()) refreshMapPlayers();
       if (!identity) return;

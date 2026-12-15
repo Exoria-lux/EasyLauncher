@@ -16,6 +16,7 @@ const signed = value => (value > 0 ? '+' + value : String(value));
 function createCombatPowerLog(root, log) {
   const directory = path.join(root, '战力增幅');
   const days = new Map();
+  const lastPower = new Map();
   const stateFile = key => path.join(directory, key + '.json');
   const logFile = key => path.join(directory, key + '.log');
   const dayDate = day => new Date(day * 86400000).toISOString().slice(0, 10);
@@ -39,15 +40,18 @@ function createCombatPowerLog(root, log) {
       try { fs.mkdirSync(directory, { recursive: true }); } catch (_) {}
       const stored = storedDay(key);
       if (stored > event.day) return;
+      if (stored === event.day && lastPower.get(key) === event.power) return;
       if (stored !== event.day) {
         try {
-          fs.writeFileSync(logFile(key), `# ${date} 战力增幅记录（每日 05:00 换日，每次上线从 0 开始）\n`, 'utf8');
+          fs.writeFileSync(logFile(key), `# ${date} 战力增幅记录（每日 05:00 换日，重新登录或刷新游戏会重置本次累计）\n`, 'utf8');
         } catch (_) { log('战力增幅：写入记录失败'); return; }
         days.set(key, event.day);
+        lastPower.delete(key);
       }
       try {
         fs.appendFileSync(logFile(key),
           `${timestamp.format(new Date())}\t${signed(event.delta)}\t战力 ${event.power}\t本次 ${signed(event.total)}\n`, 'utf8');
+        lastPower.set(key, event.power);
         atomicWrite(stateFile(key), JSON.stringify({ day: event.day, date, total: event.total }));
       } catch (_) { log('战力增幅：写入记录失败'); }
     }

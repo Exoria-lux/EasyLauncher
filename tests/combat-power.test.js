@@ -55,6 +55,25 @@ test('same-day changes append and the 05:00 rollover replaces the log', () => {
   assert.deepEqual(logs, []);
 });
 
+test('duplicate power across tabs is ignored per character until power changes or the day rolls over', () => {
+  const root = tempRoot();
+  const log = createCombatPowerLog(root, assert.fail);
+  const other = '123456789-18区';
+  const lines = key => fs.readFileSync(path.join(root, '战力增幅', key + '.log'), 'utf8').trim().split('\n').slice(1);
+  log.record(KEY, event(DAY, 100, 100));
+  log.record(other, event(DAY, 100, 100));
+  log.record(KEY, event(DAY, 50, 50, 100100));
+  assert.equal(lines(other).length, 1);
+  assert.equal(lines(KEY).length, 1);
+  assert.match(lines(KEY)[0], /本次 \+100$/);
+  log.record(KEY, event(DAY, -100, 0));
+  log.record(KEY, event(DAY, 100, 100));
+  assert.equal(lines(KEY).length, 3);
+  log.record(KEY, event(DAY + 1, 50, 50, 100100));
+  assert.equal(lines(KEY).length, 1);
+  assert.match(lines(KEY)[0], /本次 \+50$/);
+});
+
 test('invalid events are ignored and cannot create files', () => {
   const root = tempRoot();
   const logs = [];

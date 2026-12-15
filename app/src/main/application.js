@@ -383,6 +383,7 @@ function start({ app, paths, settings, resource }) {
         fragmentDetailsEnabled: () => settings.get('fragmentDetails'),
         skillTooltipScrollEnabled: () => settings.get('skillTooltipScroll'),
         combatChangeDetailsEnabled: () => settings.get('combatChangeDetails'),
+        breakAttrsEnabled: () => settings.get('assistLevels'),
         combatPowerKey: (uin, url) => {
           if (loginContext.revoked || !loginContext.qq || !loginContext.zone) return '';
           const verified = characterKey(loginContext.qq, 'https://game.huoying.qq.com/main.html?sServerID=' + loginContext.zone);

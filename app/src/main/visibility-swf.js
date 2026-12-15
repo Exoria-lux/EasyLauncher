@@ -26,6 +26,8 @@ const teamBridge = require('./team-rounds-bridge').fixedRoundBridge(
   fs.readFileSync(path.join(__dirname, '../flash/team-dungeon.abc')));
 const fairyBridge = fs.readFileSync(path.join(__dirname, '../flash/fairy-activity.abc'));
 const festivalBridge = fs.readFileSync(path.join(__dirname, '../flash/festival-gifts.abc'));
+const awakenBridge = Buffer.from(require('./awaken-bridge.json'), 'base64');
+const breakAttrsBridge = Buffer.from(require('./break-attrs-bridge.json'), 'base64');
 const combatPowerBridge = Buffer.from(require('./combat-power-bridge.json').abc, 'base64');
 const chatCollapseBridge = Buffer.from(require('./chat-collapse-bridge.json').abc, 'base64');
 function isEntryResource(value) {
@@ -52,7 +54,7 @@ function readMovie(movie) {
 function injectBridge(movie, payload = bridge) {
   const { body, signature } = readMovie(movie);
   const rectBytes = Math.ceil((5 + (body[0] >> 3) * 4) / 8);
-  let cursor = rectBytes + 4, insertAt = -1, as3 = false, ended = false, hasVisibility = false, hasChat = false, hasCombatPower = false;
+  let cursor = rectBytes + 4, insertAt = -1, as3 = false, ended = false, hasVisibility = false, hasChat = false, hasCombatPower = false, hasAwaken = false, hasBreakAttrs = false;
   while (cursor + 2 <= body.length) {
     const start = cursor, header = body.readUInt16LE(cursor); cursor += 2;
     const code = header >> 6;
@@ -67,6 +69,8 @@ function injectBridge(movie, payload = bridge) {
       if (content.includes(Buffer.from('EasyLauncher.visibility\0'))) hasVisibility = true;
       if (content.includes(Buffer.from('EasyLauncher.chatCollapse\0'))) hasChat = true;
       if (content.includes(Buffer.from('EasyLauncher.combatPower\0'))) hasCombatPower = true;
+      if (content.includes(Buffer.from('EasyLauncher.awaken\0'))) hasAwaken = true;
+      if (content.includes(Buffer.from('EasyLauncher.breakAttrs\0'))) hasBreakAttrs = true;
       if (insertAt < 0) insertAt = start;
     }
     cursor += size;
@@ -74,7 +78,7 @@ function injectBridge(movie, payload = bridge) {
   }
   if (!ended || cursor !== body.length) throw new Error('Invalid SWF end');
   if (!as3 || insertAt < 0) throw new Error('Expected AS3 entry movie');
-  if (hasVisibility && hasChat && hasCombatPower) return movie;
+  if (hasVisibility && hasChat && hasCombatPower && hasAwaken && hasBreakAttrs) return movie;
   // Eager ABC executes its fixed callback registration before the original game scripts.
   const abc = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.visibility\0'), payload]));
   const movement = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.movementInterpolation\0'), movementBridge]));
@@ -102,8 +106,12 @@ function injectBridge(movie, payload = bridge) {
   const escort = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.escort\0'), escortBridge]));
   const wanted = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.wanted\0'), wantedBridge]));
   const replay = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.battleReplay\0'), replayBridge]));
+  const awaken = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.awaken\0'), awakenBridge]));
+  const breakAttrs = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.breakAttrs\0'), breakAttrsBridge]));
   const additions = hasVisibility ? [] :
     [replay, escort, wanted, befall, ranked, shop, doubleArena, arena, survival, quiz, team, sealed, boss, gvg, fairy, festival, fragments, skillScroll, movement];
+  if (!hasAwaken) additions.push(awaken);
+  if (!hasBreakAttrs) additions.push(breakAttrs);
   if (!hasChat) additions.push(chatCollapse);
   if (!hasCombatPower) additions.push(combatPower);
   if (!hasVisibility) additions.push(abc);

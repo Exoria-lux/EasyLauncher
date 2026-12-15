@@ -86,3 +86,163 @@ test('unconfirmed account card offers manual cleanup without claiming a remember
   assert.match(html,/data-clear-cred-id="a"/);
   assert.doesNotMatch(html,/已记住此设备/);
 });
+
+test('re-entry is only offered on the active previously confirmed role outside batch selection', () => {
+  const active = { _returnCard:"a", _lastConfirmed:cards[0], _account:cards[0], _pendingConfirmation:true };
+  const render = extra => groupHtml(groups,cards,new Map(),{tabs:[active],active,...extra});
+  assert.match(render(), /data-reenter="a"/);
+  assert.doesNotMatch(render(), /data-reenter="[bc]"/);
+  assert.doesNotMatch(render({selected:new Set()}), /data-reenter/);
+  assert.doesNotMatch(render({active:{...active,_revoked:true}}), /data-reenter/);
+  assert.doesNotMatch(render({active:{_account:cards[0]}}), /data-reenter/);
+});
+
+test('a pending official return shows re-entry only for the previous role without marking it signed in', () => {
+  const source = fs.readFileSync(require.resolve('../app/src/renderer/game'), 'utf8');
+  const start = source.indexOf("ipcRenderer.on('game-authenticated'");
+  const end = source.indexOf("if (openSidebar === 'accounts')", start);
+  const active = {};
+  let notify;
+  vm.runInNewContext(source.slice(start,end) + '});', {
+    ipcRenderer:{on:(_,callback)=>{notify=callback;}}, tabs:[active], guestIdFor:()=>5, renderReentry:()=>{}
+  });
+  notify(null,5,cards[0]);
+  notify(null,5,null,false,true);
+  notify(null,5,null,false,true);
+  assert.equal(active._authenticated,false);
+  assert.equal(active._identity,null);
+  assert.doesNotMatch(groupHtml(groups,cards,new Map(),{tabs:[active],active}),/data-reenter/);
+  active._returnCard = 'a';
+  const html = groupHtml(groups,cards,new Map(),{tabs:[active],active});
+  assert.match(html,/data-reenter="a"/);
+  assert.doesNotMatch(html,/data-reenter="[bc]"|已登录/);
+});
+
+function promptFixture() {
+  const source = fs.readFileSync(require.resolve('../app/src/renderer/game'), 'utf8');
+  const start = source.indexOf('const reentryBar =');
+  const end = source.indexOf('function renderRecovery()', start);
+  const old = {id:'source', guest:4, _pendingConfirmation:true, _lastConfirmed:cards[0]};
+  const other = {id:'other', guest:6, _authenticated:true, _identity:cards[1]};
+  const tabs = [old,other], removed = [], requests = [], handlers = {}, label = {};
+  const bar = {hidden:true,querySelector:()=>label}, now = {}, later = {};
+  const elements = {'reentry-bar':bar,'reentry-now':now,'reentry-later':later};
+  let active = old;
+  const render = vm.runInNewContext(source.slice(start,end)+'\nrenderReentry;', {
+    document:{getElementById:id=>elements[id]}, ipcRenderer:{on:(id,fn)=>{handlers[id]=fn;}},
+    window:context.window,openSidebar:null,watchGameLoad:()=>{},tabs, accounts:cards, activeTab:()=>active, guestIdFor:t=>t?.guest,
+    syncGuestResize:()=>{}, setSidebar:()=>{}, accountTabName:()=> 'role',
+    switchTab:id=>{active=tabs.find(t=>t.id===id);},removeTab:id=>removed.push(id),
+    addTab:(name,account,mode)=>{requests.push([account.id,mode.reentryGuest]);const tab={id:'new',guest:5};tabs.push(tab);return tab;}
+  });
+  return {bar,label,now,later,old,other,tabs,removed,requests,
+    select:tab=>{active=tab;render();},offer:()=>handlers['reentry-offer'](null,4,cards[0].id),
+    finish:(id=5)=>handlers['reentry-complete'](null,4,id)};
+}
+
+test('the banner follows the active role and stays dismissed when switching tabs', () => {
+  const f = promptFixture();
+  f.select(f.other);
+  f.offer();
+  assert.ok(f.bar.hidden);
+  f.select(f.old);
+  assert.equal(f.bar.hidden,false);
+  assert.match(f.label.textContent,/1 区/);
+  f.later.onclick();
+  f.select(f.other);
+  f.select(f.old);
+  assert.ok(f.bar.hidden);
+  assert.deepEqual(f.requests,[]);
+  assert.deepEqual(f.removed,[]);
+});
+
+test('one new tab per offer and only the retired original closes after binding confirmation', () => {
+  const f = promptFixture();
+  f.offer();
+  f.now.onclick();
+  f.select(f.old);
+  f.offer();
+  f.now.onclick();
+  assert.deepEqual(f.requests,[['a',4]]);
+  assert.ok(f.bar.hidden);
+  f.finish();
+  const next = f.tabs[2];
+  next._authenticated = true;
+  f.finish();
+  assert.deepEqual(f.removed,[]);
+  f.old._revoked = true;
+  f.old._pendingConfirmation = false;
+  f.finish(6);
+  assert.deepEqual(f.removed,[]);
+  f.select(f.other);
+  f.finish();
+  assert.deepEqual(f.removed,['source']);
+});
+
+test('a revoked, unconfirmed or unrelated destination cannot close a return page', () => {
+  const f = promptFixture();
+  f.offer();
+  f.now.onclick();
+  f.old._revoked = true;
+  f.old._pendingConfirmation = false;
+  f.finish();
+  Object.assign(f.tabs[2],{_authenticated:true,_revoked:true});
+  f.finish();
+  assert.deepEqual(f.removed,[]);
+});
+
+test('one primary action per card: enter, switch, current or re-enter', () => {
+  const active = { _identity:cards[0], _lastConfirmed:cards[0], _authenticated:true };
+  const other = { _identity:cards[1], _authenticated:true };
+  const render = (card, current) => context.window.EasyAccountCards.html([card],{tabs:[active,other], active:current});
+  const primary = (card, current) => {
+    const html = render(card,current);
+    const buttons = html.match(/<button[^>]*account-sidebar-action-btn open[^>]*>[^<]+<\/button>/g);
+    assert.equal(buttons.length,1);
+    assert.doesNotMatch(html.split('account-sidebar-actions')[0],/data-reenter/);
+    return buttons[0];
+  };
+  assert.match(primary(cards[2],active),/data-open-id="c"[^>]*>进入/);
+  assert.match(primary(cards[1],active),/data-open-id="b"[^>]*>切换/);
+  assert.match(primary(cards[0],active),/disabled>当前角色/);
+  assert.match(primary(cards[0],other),/data-open-id="a"[^>]*>切换/);
+  assert.match(primary(cards[1],other),/disabled>当前角色/);
+  assert.match(primary(cards[0],undefined),/>切换/);
+  active._authenticated = false;
+  active._identity = null;
+  active._pendingConfirmation = true;
+  assert.doesNotMatch(primary(cards[0],active),/data-reenter/);
+  active._returnCard = 'a';
+  assert.match(primary({...cards[0],qq:'o00123456789'},active),/data-reenter/);
+  const button = primary(cards[0],active);
+  assert.match(button,/data-reenter="a"[^>]*>重进/);
+  assert.doesNotMatch(button,/disabled|data-open-id/);
+  assert.match(context.window.EasyAccountCards.html([cards[0]]),/>进入/);
+});
+
+test('switch back to a manually signed-in pending role before offering re-entry', () => {
+  const role = {...cards[0],loginNeedsReview:true};
+  const pending = {_returnCard:"a",_lastConfirmed:cards[0],_pendingConfirmation:true};
+  const other = {_identity:cards[1],_authenticated:true};
+  const tabs = [pending,other];
+  const render = active => context.window.EasyAccountCards.html([role],{tabs,active});
+  assert.equal(findTab(tabs,role),pending);
+  assert.match(render(other),/data-open-id="a"[^>]*>切换/);
+  assert.match(render(pending),/data-reenter="a"[^>]*>重进/);
+  assert.equal(findTab(tabs,{...role,deviceRemembered:true,pending:true}),undefined);
+  pending._revoked = true;
+  assert.equal(findTab(tabs,role),undefined);
+});
+
+test('retry reloads a failed replacement instead of creating another session', () => {
+  const f = promptFixture();
+  f.offer();
+  f.now.onclick();
+  let reloads = 0;
+  Object.assign(f.tabs[2],{_loadError:'failed',_webview:{reload(){reloads++;}}});
+  f.select(f.old);
+  f.offer();
+  f.now.onclick();
+  assert.equal(reloads,1);
+  assert.equal(f.requests.length,1);
+});

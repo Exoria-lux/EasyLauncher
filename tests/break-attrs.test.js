@@ -27,10 +27,10 @@ test('突破属性开关按参数调用回调并正常落定', () => {
     easyBreakAttrs: value => { calls.push(value); return true; },
   };
   withDom(movie, () => {
-    const on = applyVisibility(HOSTS, false, true, true, true, 0, false, true);
+    const on = applyVisibility(HOSTS, false, true, true, true, 0, false, false, true);
     assert.deepEqual(calls, [true]);
     assert.ok(on.includes('visibility-settled'));
-    const off = applyVisibility(HOSTS, false, true, true, true, 0, false, false);
+    const off = applyVisibility(HOSTS, false, true, true, true, 0, false, false, false);
     assert.deepEqual(calls, [true, false]);
     assert.ok(off.includes('visibility-settled'));
   });
@@ -42,7 +42,7 @@ test('缺少突破属性回调时不影响其它功能落定', () => {
     easyVisibilityRead: () => '{"status":"ready"}',
   };
   withDom(movie, () => {
-    const results = applyVisibility(HOSTS, false, true, true, true, 0, false, true);
+    const results = applyVisibility(HOSTS, false, true, true, true, 0, false, false, true);
     assert.ok(results.includes('visibility-settled'));
   });
 });
@@ -54,7 +54,7 @@ test('突破属性回调未确认时不会标记落定', () => {
     easyBreakAttrs: () => false,
   };
   withDom(movie, () => {
-    const results = applyVisibility(HOSTS, false, true, true, true, 0, false, true);
+    const results = applyVisibility(HOSTS, false, true, true, true, 0, false, false, true);
     assert.ok(!results.includes('visibility-settled'));
   });
 });

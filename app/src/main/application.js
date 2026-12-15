@@ -36,6 +36,8 @@ function start({ app, paths, settings, resource }) {
   const meowQuizBank = require('./meow-quiz-bank').createMeowQuizBank(path.join(paths.root, 'meow-quiz-learned.json'), log);
   const onPotionGain = require('./potion-gain-log').createPotionGainLog(paths.root, log);
   const onMerchantPurchase = require('./merchant-purchase-log').createMerchantPurchaseLog(paths.root, log);
+  const { createCombatPowerLog, characterKey } = require('./combat-power-log');
+  const combatPower = createCombatPowerLog(paths.root, log);
   const merchantPotions = require('./merchant-potion-preferences').merchantPotionPreferences(path.join(paths.root, 'merchant-potions.json'));
   const renderer = name => path.join(__dirname, '../renderer', name);
   const preload = path.join(__dirname, '../preload/bridge.js');
@@ -361,6 +363,16 @@ function start({ app, paths, settings, resource }) {
         skillTooltipScrollEnabled: () => settings.get('skillTooltipScroll'),
         combatChangeDetailsEnabled: () => settings.get('combatChangeDetails'),
         breakAttrsEnabled: () => settings.get('assistLevels'),
+        combatPowerKey: (uin, url) => {
+          if (loginContext.revoked || !loginContext.qq || !loginContext.zone) return '';
+          const verified = characterKey(loginContext.qq, 'https://game.huoying.qq.com/main.html?sServerID=' + loginContext.zone);
+          return characterKey(uin, url) === verified ? verified : '';
+        },
+        onCombatPowerGain: (key, event) => {
+          if (loginContext.revoked || !loginContext.qq || !loginContext.zone) return;
+          const verified = characterKey(loginContext.qq, 'https://game.huoying.qq.com/main.html?sServerID=' + loginContext.zone);
+          if (key === verified) combatPower.record(key, event);
+        },
         gameFrameRate: () => settings.display('gameFrameRate'),
         onFps: fps => { if (!win.isDestroyed() && fpsGuests.get(win) === guest) win.webContents.send('game-fps', guest.id, fps); },
         fairyActivityEnabled: () => false,

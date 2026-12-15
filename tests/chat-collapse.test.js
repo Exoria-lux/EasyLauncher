@@ -88,10 +88,11 @@ test('one instance is not collapsed again after manual expansion or a layer chan
   assert.match(source, /manager\["getItemByItemName"\]\("chatView"\)/);
 });
 
-test('legacy visibility-only movies receive only the missing chat ABC', () => {
+test('legacy visibility-only movies receive the missing chat and combat power ABCs', () => {
   const legacy = movie([abc('EasyLauncher.visibility')]);
   const patched = injectBridge(legacy);
   assert.equal(occurrences(patched, 'EasyLauncher.visibility'), 1);
+  assert.equal(occurrences(patched, 'EasyLauncher.combatPower'), 1);
   assert.equal(occurrences(patched, 'EasyLauncher.chatCollapse'), 1);
   assert.equal(occurrences(patched, 'EasyLauncher.fairy'), 0);
   assert.equal(injectBridge(patched), patched);
@@ -100,9 +101,21 @@ test('legacy visibility-only movies receive only the missing chat ABC', () => {
 test('fresh and fully patched movies never receive a duplicate chat ABC', () => {
   const patched = injectBridge(movie([abc('game.entry')]));
   assert.equal(occurrences(patched, 'EasyLauncher.visibility'), 1);
+  assert.equal(occurrences(patched, 'EasyLauncher.combatPower'), 1);
   assert.equal(occurrences(patched, 'EasyLauncher.chatCollapse'), 1);
   assert.equal(injectBridge(patched), patched);
   const chatOnly = injectBridge(movie([abc('EasyLauncher.chatCollapse')]));
   assert.equal(occurrences(chatOnly, 'EasyLauncher.chatCollapse'), 1);
   assert.equal(occurrences(chatOnly, 'EasyLauncher.visibility'), 1);
+});
+
+test('partially patched entries preserve existing bridges and add only missing ones', () => {
+  for (const existing of ['EasyLauncher.chatCollapse', 'EasyLauncher.combatPower']) {
+    const patched = injectBridge(movie([abc('EasyLauncher.visibility'), abc(existing)]));
+    for (const name of ['EasyLauncher.visibility', 'EasyLauncher.chatCollapse', 'EasyLauncher.combatPower']) {
+      assert.equal(occurrences(patched, name), 1, name);
+    }
+    assert.equal(occurrences(patched, 'EasyLauncher.fairy'), 0);
+    assert.equal(injectBridge(patched), patched);
+  }
 });

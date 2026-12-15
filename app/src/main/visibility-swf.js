@@ -26,6 +26,7 @@ const teamBridge = require('./team-rounds-bridge').fixedRoundBridge(
   fs.readFileSync(path.join(__dirname, '../flash/team-dungeon.abc')));
 const fairyBridge = fs.readFileSync(path.join(__dirname, '../flash/fairy-activity.abc'));
 const festivalBridge = fs.readFileSync(path.join(__dirname, '../flash/festival-gifts.abc'));
+const combatPowerBridge = Buffer.from(require('./combat-power-bridge.json').abc, 'base64');
 const chatCollapseBridge = Buffer.from(require('./chat-collapse-bridge.json').abc, 'base64');
 function isEntryResource(value) {
   try {
@@ -51,7 +52,7 @@ function readMovie(movie) {
 function injectBridge(movie, payload = bridge) {
   const { body, signature } = readMovie(movie);
   const rectBytes = Math.ceil((5 + (body[0] >> 3) * 4) / 8);
-  let cursor = rectBytes + 4, insertAt = -1, as3 = false, ended = false, hasVisibility = false, hasChat = false;
+  let cursor = rectBytes + 4, insertAt = -1, as3 = false, ended = false, hasVisibility = false, hasChat = false, hasCombatPower = false;
   while (cursor + 2 <= body.length) {
     const start = cursor, header = body.readUInt16LE(cursor); cursor += 2;
     const code = header >> 6;
@@ -65,6 +66,7 @@ function injectBridge(movie, payload = bridge) {
       const content = body.subarray(cursor + 4, cursor + size);
       if (content.includes(Buffer.from('EasyLauncher.visibility\0'))) hasVisibility = true;
       if (content.includes(Buffer.from('EasyLauncher.chatCollapse\0'))) hasChat = true;
+      if (content.includes(Buffer.from('EasyLauncher.combatPower\0'))) hasCombatPower = true;
       if (insertAt < 0) insertAt = start;
     }
     cursor += size;
@@ -72,7 +74,7 @@ function injectBridge(movie, payload = bridge) {
   }
   if (!ended || cursor !== body.length) throw new Error('Invalid SWF end');
   if (!as3 || insertAt < 0) throw new Error('Expected AS3 entry movie');
-  if (hasVisibility && hasChat) return movie;
+  if (hasVisibility && hasChat && hasCombatPower) return movie;
   // Eager ABC executes its fixed callback registration before the original game scripts.
   const abc = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.visibility\0'), payload]));
   const movement = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.movementInterpolation\0'), movementBridge]));
@@ -83,6 +85,7 @@ function injectBridge(movie, payload = bridge) {
   const boss = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.bossActivity\0'),
     Buffer.from(require('./boss-adapter.json').abc, 'base64')]));
   const fairy = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.fairy\0'), fairyBridge]));
+  const combatPower = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.combatPower\0'), combatPowerBridge]));
   const chatCollapse = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.chatCollapse\0'), chatCollapseBridge]));
   const festival = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.festivalGifts\0'), festivalBridge]));
   const fragments = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.fragments\0'), fragmentBridge]));
@@ -99,12 +102,11 @@ function injectBridge(movie, payload = bridge) {
   const escort = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.escort\0'), escortBridge]));
   const wanted = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.wanted\0'), wantedBridge]));
   const replay = tag(82, Buffer.concat([Buffer.alloc(4), Buffer.from('EasyLauncher.battleReplay\0'), replayBridge]));
-  const additions = hasVisibility ? [chatCollapse] :
+  const additions = hasVisibility ? [] :
     [replay, escort, wanted, befall, ranked, shop, doubleArena, arena, survival, quiz, team, sealed, boss, gvg, fairy, festival, fragments, skillScroll, movement];
-  if (!hasVisibility) {
-    if (!hasChat) additions.push(chatCollapse);
-    additions.push(abc);
-  }
+  if (!hasChat) additions.push(chatCollapse);
+  if (!hasCombatPower) additions.push(combatPower);
+  if (!hasVisibility) additions.push(abc);
   const patched = Buffer.concat([body.subarray(0, insertAt), ...additions, body.subarray(insertAt)]);
   const header = Buffer.from(movie.subarray(0, 8)); header.writeUInt32LE(patched.length + 8, 4);
   return Buffer.concat([header, signature === 'CWS' ? zlib.deflateSync(patched) : patched]);

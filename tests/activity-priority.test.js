@@ -51,6 +51,18 @@ function fixture(){
  const priority=new ActivityPriority(c,ui,()=>true,async()=>{if(tasks.length)await tasks.shift()();});
  return {q,log,tasks,c,priority,ui};
 }
+test('busy transport permits only a verified in-map fox job, with a fresh eligibility check',async()=>{
+ for(const [label,inside,switchRole,expected] of [
+  ['九尾',true,false,true],['九尾',false,false,false],['九尾',true,true,false],['组织通灵兽',true,false,false]
+ ]){
+  const {priority,ui}=fixture();
+  let active=true,ran=false;
+  ui.read=async()=>'busy';
+  ui.insideFox=async()=>{if(switchRole)active=false;return inside;};
+  await priority.run(label,()=>active,async()=>{ran=true;return false;});
+  assert.equal(ran,expected);
+ }
+});
 test('a pending activity pauses only at next(), retains the cursor and resumes once',async()=>{
  const {q,log,tasks,priority}=fixture();
  q.start();
@@ -216,6 +228,20 @@ test('only a definite non-dispatch releases the escort reservation',async()=>{
   if(notDispatched)await task;
   else await assert.rejects(task,/start/);
   assert.equal(day,notDispatched?null:q.day());
+ }
+});
+test('fox scene check rejects stale contexts and role changes during the Flash read',async()=>{
+ const {sceneUI}=require('../app/src/main/priority-scene');
+ for(const change of ['none','context','role','invalid']){
+  const readyContexts=new Set([2]);
+  let eligible=true,valid=true;
+  const ui=sceneUI({readyContexts,api:{sendCommand:async()=>{
+   if(change==='context'){readyContexts.clear();readyContexts.add(3);}
+   if(change==='role')eligible=false;
+   if(change==='invalid')valid=false;
+   return {result:{value:'inside:12'}};
+  }}},{},()=>eligible);
+  assert.equal(await ui.insideFox(()=>valid),change==='none',change);
  }
 });
 test('viewport changing during scene confirmation prevents input',async()=>{

@@ -650,8 +650,8 @@ function start({ app, paths, settings, resource }) {
         if(!activities.canCapture(binding,Date.now()))return;
       }
       if(!valid())throw Error('请保持游戏在前台，先停止日常或托管');
-      const notify=message=>{
-        if(!win.isDestroyed())win.webContents.send('activity-round-status',id,message);
+      const notify=(message,running=false)=>{
+        if(!win.isDestroyed())win.webContents.send('activity-round-status',id,message,running);
       };
       const cancelBattle=()=>rounds.cancel(guest);
       try{
@@ -660,9 +660,13 @@ function start({ app, paths, settings, resource }) {
           if(!valid())throw Error('角色或配置已变化');
           activities.reserveCapture(binding,scheduled);
         }:undefined;
-        const result=await rounds.run({reserve,guest,controller,binding,service,valid,action,kind,notify,retreat:options.retreat===true});
+        // A skipped entry must not hold the activity queue for a 30-minute map exit.
+        let entered=false;
+        const result=await rounds.run({reserve,guest,controller,binding,service,valid,action,kind,
+          notify:message=>notify(message,kind==='fox'&&action==='auto'),
+          retreat:options.retreat===true,onEntered:()=>{entered=true;}});
         notify(result);
-        return true;
+        return action!=='auto'||entered;
       }catch(error){notify(error.message);return false;}
       finally{win.removeListener('resize',cancelBattle);}
   }

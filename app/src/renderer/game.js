@@ -1707,7 +1707,7 @@
       setDailyEnabled(data.dailyTasks);
       setMeowQuizEnabled(data.meowQuizAssist);
       setMapPlayersEnabled(data.isolateMapPlayers);
-      shopPanel.setEnabled(data.shopAutoPurchase !== false);
+      shopPanel.setEnabled(data.shopAutoPurchase !== false, data.runningInWine === true);
       updateShortcutHints(data.shortcuts);
       setTabDisplayMode(data.tabDisplayMode);
       currentGame = data.game;
@@ -1931,7 +1931,7 @@
       }
 
       if (action === 'escape') {
-        if (awakeningPanel.dismiss() || window.EasyDailyPanel.dismiss()) return;
+        if (shopPanel.dismiss() || awakeningPanel.dismiss() || window.EasyDailyPanel.dismiss()) return;
         const modal = document.querySelector('.add-account-modal');
         if (modal) {
           const cancel = document.getElementById('modalCancel');

@@ -28,6 +28,7 @@ class Gvg {
     this.schedule(3000);
   }
   stop() {
+    this.priority?.finish('忍战','cancelled');
     this.stopped=true;
     this.clock.clearTimeout(this.timer);
   }
@@ -37,6 +38,7 @@ class Gvg {
   finish(entry,reason) {
     this.attempt=null;
     this.lateEntry=null;
+    this.priority?.finish('忍战',reason==='inside'?'entered':reason==='full'?'idle':'unknown');
     const label=(entry.kind==='cross'?'跨服忍战':'忍界大战')+'第 '+entry.round+' 轮';
     if(reason==='inside') {
       entry.message=label+'已进入';
@@ -117,6 +119,7 @@ class Gvg {
       }
       this.request=null;
       if(result==='inside:cross'||result==='inside:war') {
+        this.priority?.finish('忍战','entered');
         const kind=result.slice(7);
         const late=this.lateEntry;
         if(late?.kind===kind && late.contextId===contextId && !late.message &&
@@ -133,10 +136,19 @@ class Gvg {
       if(this.lateEntry?.round!==round)this.lateEntry=null;
       const kind=this.mode!=='war' && cross==='1'?'cross':this.mode!=='cross' && war==='1'?'war':null;
       const key=kind+':'+round;
-      if(!kind){this.message='当前不可进入';return;}
+      if(!kind){this.priority?.finish('忍战','idle');this.message='当前不可进入';return;}
       const entry=this.history.get(key) || {kind,round,day:w.day,count:0};
-      if(entry.message){this.message=entry.message;return;}
-      if(entry.at!==undefined && now-entry.at<RETRY_MS)return;
+      if(entry.message){this.priority?.finish('忍战','idle');this.message=entry.message;return;}
+      if(entry.at!==undefined && now-entry.at<RETRY_MS){
+        this.priority?.finish('忍战','idle');
+        delay=RETRY_MS-(now-entry.at);
+        return;
+      }
+      if(this.priority&&!this.priority.claim('忍战',valid)){
+        this.message='等待当前任务收尾，重新确认忍战资格';
+        delay=3000;
+        return;
+      }
       if(entry.count>MAX_RETRIES)return this.finish(entry,'failed');
       // Reserve before dispatch so a lost response or another tab cannot cause an extra entry.
       const attempt={...entry,id,contextId,at:now,count:entry.count+1};
@@ -150,6 +162,7 @@ class Gvg {
       if(['busy','blocked','expired','loading','closed'].includes(sent)){
         this.attempt=null;
         attempt.count--;
+        this.priority?.finish('忍战','idle');
         this.message=sent==='loading'?'等待忍战模块加载':'等待重新检查资格';
         return;
       }

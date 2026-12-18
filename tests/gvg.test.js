@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const {Gvg,windowAt}=require('../app/src/main/gvg');
 const {Activities,validate}=require('../app/src/main/timed-activities');
-const start=Date.parse('2026-12-13T11:00:00Z');
+const start=Date.parse('2026-12-12T11:00:00Z');
 
 function fixture(mode='both',history) {
   const events=[],logs=[],toasts=[];
@@ -210,4 +210,98 @@ test('saving GVG and capture together preserves reservations and separates callb
   a.release(c);
   assert.equal(notices[1],null);
   assert.equal(gvg.stopped,true);
+});
+
+test('ordinary war only on Beijing Wednesdays and Saturdays, cross mode stays independent',()=>{
+  const sunday=Date.parse('2026-12-13T19:00:00+08:00');
+  for(let i=0;i<7;i++){
+    const t=sunday+i*86400000,war=i===3||i===6;
+    assert.equal(windowAt(t-1).active,false);
+    assert.equal(windowAt(t).active,war);
+    assert.equal(windowAt(t+14399999).active,war);
+    assert.equal(windowAt(t+14400000).active,false);
+    assert.equal(windowAt(t,'both').mode,war?'both':'cross');
+    assert.equal(windowAt(t,'cross').active,true);
+  }
+});
+
+test('stopping an admission ignores late replies while the next round remains eligible',async()=>{
+ const {g,step,events}=fixture('war');
+ await step('pending');
+ await step('ready:1:10',()=>{g.skipRound('war:1');return 'sent';});
+ await step('pending');
+ await step('ready:1:10');
+ assert.match(g.message,/已手动停止/);
+ await step('pending');
+ await step('ready:2:10','sent');
+ assert.equal(events.filter(x=>x.action==='enter').length,2);
+});
+test('manual skip of a higher priority war leaves the other eligible event available',async()=>{
+ for(const [first,second] of [['war','cross'],['cross','war']]){
+  const {g,step,events}=fixture();
+  const order=first==='war'?['autoWar','autoCross']:['autoCross','autoWar'];
+  let firstClaim=true;
+  g.priority={order,claim(label,valid,k,slot){
+   assert.equal(valid(),true);
+   if(!firstClaim)return true;
+   firstClaim=false;
+   assert.equal(slot,first+':1');
+   g.skipRound(slot);
+   return false;
+  }};
+  await step('pending');
+  await step('ready:1:11');
+  await step('pending');
+  await step('ready:1:11','sent');
+  assert.deepEqual(events.filter(e=>e.action==='enter').map(e=>e.kind),[second]);
+ }
+});
+test('stopping an in-flight admission never mistakes the pre-entry village for a safe return',async()=>{
+ const {ActivityPriority}=require('../app/src/main/activity-priority');
+ const {DailyQueue}=require('../app/src/main/daily-queue');
+ const tick=()=>new Promise(resolve=>setImmediate(resolve));
+ for(const queued of [false,true]){
+  const {g,c,step,events}=fixture();
+  const timers=[],waits=[],actions=[];
+  const q=c.dailyQueue=new DailyQueue({wanted:{start(){actions.push('daily');},state(){return {};}}},
+   {now:()=>start,setTimeout:fn=>timers.push(fn),clearTimeout(){}});
+  q.save([{type:'wanted',enabled:true}]);
+  const priority=g.priority=new ActivityPriority(c,{read:async()=>'village'},()=>true,
+   ()=>new Promise(resolve=>waits.push(resolve)));
+  const a=new Activities('',()=>false);
+  a.bindings.set(c,{priority,gvg:g,key:'one'});
+  if(!queued)q.start();
+  await step('pending');
+  await step('ready:1:11');
+  if(queued)q.start();
+  else{
+   await timers.shift()();
+   assert.equal(q.paused,true);
+   waits.shift()();
+  }
+  await tick();
+  assert.equal(priority.owner.ready,true);
+  await step('pending');
+  let reply;
+  const pending=step('ready:1:11',()=>new Promise(resolve=>{reply=resolve;}));
+  await tick();
+  assert.equal(typeof reply,'function');
+  const {timed,epoch}=q.controlState();
+  await a.stop(c,{id:timed.id,epoch,queued,scope:'activity'},assert.fail);
+  waits.shift()();
+  await tick();
+  while(timers.length)await timers.shift()();
+  assert.equal(q.active,false);
+  assert.equal(q.state().queued,false);
+  assert.deepEqual(actions,[]);
+  assert.ok(q.activity.some(x=>x.message.includes('进场请求已发送')));
+  assert.ok(g.history.get('cross:1').unconfirmed);
+  reply('sent');
+  await pending;
+  await step('pending');
+  await step('ready:1:11');
+  assert.equal(events.filter(e=>e.action==='enter').length,1);
+  assert.deepEqual(actions,[]);
+  g.stop();
+ }
 });

@@ -4,11 +4,15 @@ const fs=require('fs');
 const {randomBytes}=require('crypto');
 const {atomicWrite}=require('./settings');
 const {activityWindow}=require('./fairy-activity');
-const {Gvg}=require('./gvg');
+const {Gvg,windowAt}=require('./gvg');
 const {ActivityPriority}=require('./activity-priority');
-const {escortSettings,legacyEscort,watchEscort,escortWindow}=require('./timed-escort');
+const {escortSettings,legacyEscort,watchEscort,escortState}=require('./timed-escort');
 const beijingDate=now=>new Date(now+28800000).toISOString().slice(0,10);
+const defaultOrder=['autoEscort','battlefield','arena','autoWar','autoCross','beast','fox'];
 function validate(value){
+ const order=value?.activityOrder??defaultOrder;
+ if(!Array.isArray(order)||order.length!==defaultOrder.length||!defaultOrder.every(k=>order.includes(k)))
+  throw Error('限时活动顺序无效');
  const result={};
  for(const key of ['battlefield','arena']){
   if(typeof value?.[key]!=='boolean')throw Error('仙界开关无效');
@@ -18,7 +22,7 @@ function validate(value){
   if(value[key]!==undefined && typeof value[key]!=='boolean')throw Error('忍战开关无效');
   result[key]=value[key]===true;
  }
- return {...result,...schedule(value),...escortSettings(value)};
+ return {...result,activityOrder:[...order],...schedule(value),...escortSettings(value)};
 }
 class Activities{
  constructor(file,legacy){
@@ -41,6 +45,12 @@ class Activities{
   this.bindings.set(controller,binding);
   try{
    let value=this.read(key);
+   const stops=this.roles[key]?.stops;
+   if(stops?.day===beijingDate(Date.now())){
+    if(stops.capture)binding.captureStopped=stops.day;
+    if(Number.isFinite(stops.escortUntil))binding.escortStoppedUntil=stops.escortUntil;
+    if(typeof stops.fairy==='string')controller.fairyActivity.completed.add(stops.fairy);
+   }
    if(environment){
     const {ui,live,plans}=environment;
     binding.escortReserved=day=>this.roles[key]?.escortDay===day;
@@ -50,6 +60,7 @@ class Activities{
     };
     binding.priority=new ActivityPriority(controller,ui,live);
     binding.priority.foreground=environment.foreground||live;
+    binding.priority.allowDaily=environment.allowDaily;
     controller.fairyActivity.priority=binding.priority;
     if(this.roles[key]?.autoEscort===undefined){
      let old;
@@ -88,11 +99,18 @@ class Activities{
   binding.token=randomBytes(16).toString('hex');
   const previous=binding.value;
   binding.value=value;
+  if(binding.priority)binding.priority.order=value.activityOrder;
   const mode=value.autoWar?(value.autoCross?'both':'war'):value.autoCross?'cross':undefined;
   if(mode!==binding.gvg?.mode){
    binding.gvg?.stop();
-   if(mode&&!this.gvgHistory.has(binding.key))this.gvgHistory.set(binding.key,new Map());
+   const first=mode&&!this.gvgHistory.has(binding.key);
+   if(first)this.gvgHistory.set(binding.key,new Map());
    binding.gvg=mode?new Gvg(controller,mode,undefined,this.gvgHistory.get(binding.key),binding.notify,binding.bossBusy):null;
+   const stops=this.roles?.[binding.key]?.stops,now=Date.now();
+   if(first&&stops?.day===beijingDate(now)&&Array.isArray(stops.rounds)){
+    for(const key of stops.rounds)if(typeof key==='string'&&/^(war|cross):[0-9]+$/.test(key))
+     binding.gvg.skipRound(key,windowAt(now).day,Array.isArray(stops.pendingRounds)&&stops.pendingRounds.includes(key));
+   }
   }
   if(binding.gvg)binding.gvg.priority=binding.priority;
   watchEscort(controller,binding,()=>this.bindings.get(controller)===binding);
@@ -112,13 +130,69 @@ class Activities{
   const fairy=controller.fairyActivity;
   const window=activityWindow(now);
   // An armed timer can be waiting for next week. Only reserve this event's live window.
-  if(fairy.active && window.active && fairy.allowed(window.kind) && !fairy.completed.has(window.key))return true;
+  if(!controller.dailyQueue?.priority && fairy.active && window.active && fairy.allowed(window.kind) && !fairy.completed.has(window.key))return true;
   const quiz=controller.meowQuiz.state();
   return quiz.active || quiz.starting || quiz.stopping ||
    Object.values(controller.dailyQueue.services).some(task=>task.active||task.stopCount);
  }
+ // Stop records are local to a role and a Beijing day. Do not change which listeners are enabled.
+ rememberStop(b,owner,controller){
+  if(!this.roles||!this.file||owner.label==='九尾')return;
+  const day=beijingDate(Date.now()),role=this.roles[b.key];
+  const stops=role?.stops?.day===day?{...role.stops}:{day};
+  switch(owner.label){
+  case '组织通灵兽': stops.capture=true;break;
+  case '押镖': stops.escortUntil=owner.slot;break;
+  case '仙界': stops.fairy=owner.slot;break;
+  case '忍战':
+   if(owner.unconfirmed)stops.pendingRounds=[...new Set([...(Array.isArray(stops.pendingRounds)?stops.pendingRounds:[]),owner.slot])];
+   stops.rounds=[...new Set([...(Array.isArray(stops.rounds)?stops.rounds:[]),owner.slot])];
+   break;
+  default:return;
+  }
+  const next={...this.roles,[b.key]:{...b.value,...role,stops}};
+  // Even if the disk is full, stop this run and keep the in-memory exclusion in this session.
+  this.roles=next;
+  try{atomicWrite(this.file,JSON.stringify(next));}
+  catch{
+   const warning='手动停止记录保存失败，重启后请核对限时设置';
+   controller.dailyQueue.add(warning,'error');
+   controller.log?.(warning);
+  }
+ }
+ async stop(controller,request,cancelRoundJob){
+  const b=this.bindings.get(controller);
+  if(!b?.priority)throw Error('角色状态已变化，请重新打开面板');
+  return b.priority.stopControl(request,async owner=>{
+   if(this.bindings.get(controller)!==b)return;
+   if(owner.label==='忍战')owner.unconfirmed=b.gvg?.skipRound(owner.slot);
+   this.rememberStop(b,owner,controller);
+   switch(owner.label){
+   case '押镖':
+    for(const other of this.bindings.values())if(other.key===b.key){
+     other.escortStoppedUntil=owner.slot;
+     other.escortStatus='已手动停止，本时段不再自动押镖';
+    }
+    if(owner.escortStarted)await controller.escort.stop('已手动停止自动押镖，请核对已接任务');
+    break;
+   case '仙界':
+    owner.unconfirmed=controller.fairyActivity.skipWindow(owner.slot);
+    break;
+   case '组织通灵兽':
+    for(const other of this.bindings.values())if(other.key===b.key){
+     other.captureStopped=beijingDate(Date.now());
+     other.captureStatus='已手动停止，今天不再自动抓捕';
+    }
+    cancelRoundJob();
+    break;
+   case '九尾':
+    cancelRoundJob();
+    break;
+   }
+  });
+ }
  canCapture(binding,now){
-  return due(binding.value,now)&&this.roles?.[binding.key]?.captureDate!==beijingDate(now);
+  return binding.captureStopped!==beijingDate(now)&&due(binding.value,now)&&this.roles?.[binding.key]?.captureDate!==beijingDate(now);
  }
  // Reserve before entry. A restart, cancellation or ambiguous settlement must
  // never restart a sequence that may already have consumed an attempt.
@@ -126,7 +200,7 @@ class Activities{
   const now=Date.now();
   if(scheduled&&!this.canCapture(binding,now))throw Error('已过预约时间或今天已启动抓捕');
   const key=binding.key;
-  const next={...this.roles,[key]:{...binding.value,escortDay:this.roles[key]?.escortDay,captureDate:beijingDate(now)}};
+  const next={...this.roles,[key]:{...this.roles[key],...binding.value,captureDate:beijingDate(now)}};
   atomicWrite(this.file,JSON.stringify(next));this.roles=next;
  }
  state(controller,payload){
@@ -137,7 +211,7 @@ class Activities{
   if(payload!==undefined && payload!==null){
    if(payload.token!==binding.token)throw Error('角色或设置已变化，请重新打开活动页');
    value=validate(payload.value);
-   const next={...this.roles,[key]:{...value,escortDay:this.roles[key]?.escortDay,captureDate:this.roles[key]?.captureDate}};
+   const next={...this.roles,[key]:{...this.roles[key],...value}};
    atomicWrite(this.file,JSON.stringify(next));this.roles=next;
    for(const [c,b] of this.bindings)if(b.key===key)this.apply(c,b,value);
   }
@@ -146,9 +220,10 @@ class Activities{
    const w=activityWindow(now,kind);
    windows[kind]={start:w.start,end:w.end,finished:controller.fairyActivity.completed.has(w.key)};
   }
-  const escortStatus=binding.escortDay===controller.dailyQueue?.day?.()?binding.escortStatus:'';
-  const captureStatus=this.roles[key]?.captureDate===beijingDate(now)?'今日已启动，不再自动重试':binding.captureStatus;
-  return {token:binding.token,value,windows,escort:{...escortWindow(now),status:escortStatus},captureStatus,gvg:binding.gvg?.message||'自动进场未开启'};
+  const escort=escortState(controller.dailyQueue,binding,now);
+  const captureStatus=binding.captureStopped===beijingDate(now)?'已手动停止，今天不再自动抓捕':
+   this.roles[key]?.captureDate===beijingDate(now)?'今日已启动，不再自动重试':binding.captureStatus;
+  return {token:binding.token,value,control:controller.dailyQueue?.controlState?.(),windows,escort,captureStatus,gvg:binding.gvg?.message||'自动进场未开启'};
  }
 }
 module.exports={Activities,validate};

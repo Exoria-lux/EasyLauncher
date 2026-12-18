@@ -67,7 +67,7 @@ class FairyActivity {
   progressFor(windowKey) {
     let entry = ROLE_PROGRESS.get(this.completed);
     if (!entry || entry.windowKey !== windowKey) {
-      entry = { windowKey, autoArmed: false, enterAttempts: 0 };
+      entry = { windowKey, autoArmed: false, mayAutoEnter: false, enterAttempts: 0 };
       ROLE_PROGRESS.set(this.completed, entry);
     }
     return entry;
@@ -77,7 +77,22 @@ class FairyActivity {
     this.active = true; this.request = null; this.nextAction = 'query'; this.failures = 0; this.lastPhase = 0;
     this.schedule(5000);
   }
+  skipWindow(key) {
+    // Drop even a pending signup reply, but keep the listener armed for the next window.
+    this.completed.add(key);
+    if (!this.active || this.eventKey !== key) return false;
+    // Stopping our poller does not turn off automatic entry in the game.
+    const progress=ROLE_PROGRESS.get(this.completed);
+    const unconfirmed=this.entering===key||(progress?.windowKey===key&&progress.mayAutoEnter);
+    this.entering=null;
+    this.epoch++;
+    this.request = null;
+    this.nextAction = 'query';
+    this.schedule(1000);
+    return unconfirmed;
+  }
   stop() {
+    this.entering=null;
     this.priority?.finish('仙界','cancelled');
     this.active = false; this.epoch++; this.request = null; this.nextAction = 'query'; this.failures = 0; this.lastPhase = 0;
     if (this.timer !== null) this.clock.clearTimeout(this.timer);
@@ -104,7 +119,9 @@ class FairyActivity {
       this.eventKey = window.key; this.request = null; this.nextAction = 'query'; this.failures = 0; this.lastPhase = 0;
       for (const key of this.completed) if (Number(key.split(':')[1]) < now - DAY) this.completed.delete(key);
     }
-    if(this.priority&&!this.priority.claim('仙界',()=>this.active&&epoch===this.epoch&&this.clock.now()<window.end)){
+    const claim=()=>this.priority.claim('仙界',()=>this.active&&epoch===this.epoch&&this.clock.now()<window.end&&!this.completed.has(window.key),window.kind,window.key);
+    if(this.priority&&this.nextAction!=='query'&&!this.request?.submitted&&!claim()){
+      this.request=null;this.nextAction='query';
       this.schedule(3000);return;
     }
     const progress = this.progressFor(window.key);
@@ -121,9 +138,12 @@ class FairyActivity {
       for (const contextId of this.contexts()) {
         if (request.contextId !== undefined && request.contextId !== contextId) continue;
         const sending = request.submitted ? 'state' : request.action;
+        // A late auto-enable response can leave the game armed after a manual stop.
+        if(sending==='auto')progress.mayAutoEnter=true;
         // Count every newly dispatched enter attempt once (not on follow-up state polls)
         // so failed, timed-out, or thrown enter attempts cannot bypass MAX_ENTER_ATTEMPTS.
         if (sending === 'enter' && !request.counted) {
+          this.entering=window.key;
           request.counted = true;
           progress.enterAttempts++;
           if (progress.enterAttempts === 1) {
@@ -142,7 +162,7 @@ class FairyActivity {
       }
       if (result?.status === 'pending' && ++request.polls < 30) { this.schedule(500); return; }
       this.request = null; this.nextAction = 'query';
-      if (result?.status === 'entered') return this.finish(window, '已确认进入，停止本场检查');
+      if (result?.status === 'entered') return this.finish(window, '已确认进入，停止本场检查',true);
       if (result?.status !== 'ok') return this.retry(window);
       if (request.action !== 'query') {
         if (request.action === 'signup') {
@@ -167,12 +187,16 @@ class FairyActivity {
       if (!validState(state)) return this.retry(window);
       this.failures = 0;
       this.lastPhase = state.phase;
-      if (state.phase === 1 && state.player === 1 && state.auto) progress.autoArmed = true;
+      progress.mayAutoEnter=state.player===1&&state.auto&&(state.phase===1||state.phase===2);
+      if (state.phase === 1 && progress.mayAutoEnter) progress.autoArmed = true;
       const action = decide(window, state, this.clock.now());
-      if (action === 'done') return this.finish(window, state.entered ? '已确认进入，停止本场检查' : '本场已不允许参加，停止检查');
+      if (action === 'done') return this.finish(window, state.entered ? '已确认进入，停止本场检查' : '本场已不允许参加，停止检查',state.entered);
       if (state.phase === 2 && progress.enterAttempts >= MAX_ENTER_ATTEMPTS) {
         return this.finish(window, '已补试进入 ' + MAX_ENTER_ATTEMPTS + ' 次仍未确认进场，停止本场自动重试，请手动检查');
       }
+      // Game-side auto-entry can move the player without a command from the launcher.
+      // Hold the daily boundary even if a previous session already set the checkbox.
+      if(this.priority&&action==='wait'&&progress.mayAutoEnter)claim();
       this.nextAction = action === 'wait' ? 'query' : action;
       if (action !== 'wait') {
         this.schedule(1000);
@@ -206,9 +230,15 @@ class FairyActivity {
     }
     this.schedule(Math.min(backoff, Math.max(1000, window.end - now)));
   }
-  finish(window, reason) {
+  finish(window, reason, entered=false) {
+    if(entered&&this.priority&&!this.priority.observeEntry('仙界',window.kind,window.key)){
+      // A different owner or a hidden tab may still be busy. Keep checking this window.
+      this.request=null;this.nextAction='query';this.schedule(3000);return;
+    }
+    this.entering=null;
+    this.progressFor(window.key).mayAutoEnter=false;
     this.log('仙界自动参加：' + (window.kind === 'arena' ? '仙界竞技场，' : '仙界战场，') + reason);
-    this.priority?.finish('仙界',reason.includes('已确认进入')?'entered':'idle');
+    if(!entered)this.priority?.finish('仙界','idle');
     this.completed.add(window.key); this.request = null; this.nextAction = 'query'; this.lastPhase = 0;
     this.schedule(activityWindow(window.end).start - this.clock.now() + 1500);
   }

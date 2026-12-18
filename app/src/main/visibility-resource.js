@@ -1,4 +1,6 @@
 'use strict';
+const { FlashAssetError } = require('./flash-assets');
+const { effects, movies } = require('./resource-budget');
 const { isEntryResource, patchEntry, MAX_MOVIE } = require('./visibility-swf');
 const { isHuntLifeResource, patchHuntLife } = require('./huntlife-swf');
 const { isDamoResource, patchDamo, patchActivityWithJigsaw, patchMissionCards } = require('./damo-swf');
@@ -102,6 +104,8 @@ class VisibilityResource {
     this.stopped = true;
     // WebContents.debugger is a native getter and throws after WebContents destruction.
     this.api.removeListener('message', this.message);
+    effects.cancel(this);
+    movies.cancel(this);
     this.pending.clear();
   }
   async respond(request) {
@@ -109,7 +113,7 @@ class VisibilityResource {
     const api = this.api, id = request.requestId;
     if (this.pending.has(id)) return;
     this.pending.add(id);
-    let fulfilled = false;
+    let fulfilled = false, release;
     let feature = '玩家显示', setting = null;
     const madara = isMadaraEffectResource(request.request.url);
     const map = isMapResource(request.request.url);
@@ -140,11 +144,21 @@ class VisibilityResource {
       // 关闭美化时直接放行，避免读取并复制地图响应体到主进程
       if (map && !this.enabled('mapBeauty')) return;
       if (!this.target(request.request.url) || request.responseStatusCode !== 200 || request.responseErrorReason) return;
-      // Map selection needs only the URL. Never buffer the remote image.
+      // 地图只用 URL 选图，不读取远端响应体，避免大图占用主进程内存
       let bytes = null;
       if (!map) {
         const declared = (request.responseHeaders || []).find(h => h.name.toLowerCase() === 'content-length');
         if (declared && Number(declared.value) > sizeLimit) return;
+        const budget = madara ? effects :
+          (isBattleUnitResource(request.request.url) || isPeinEffectResource(request.request.url)) ? movies : null;
+        if (budget) {
+          release = await budget.acquire(this);
+          if (this.stopped || this.contents.isDestroyed()) return;
+          if (!release) {
+            this.log(feature + '：等待资源处理超时，保留原游戏资源');
+            return;
+          }
+        }
         const body = await api.sendCommand('Fetch.getResponseBody', { requestId: id });
         if (this.stopped || this.contents.isDestroyed()) return;
         if (body.body.length > sizeLimit * (body.base64Encoded ? 1.34 : 1)) return;
@@ -165,8 +179,9 @@ class VisibilityResource {
       headers.push({ name: 'Content-Length', value: String(patched.length) }, { name: 'Cache-Control', value: 'no-store' });
       await api.sendCommand('Fetch.fulfillRequest', { requestId: id, responseCode: 200, responseHeaders: headers, body: patched.toString('base64') });
       fulfilled = true; if (!this.stopped) this.log(feature + '：Flash 资源已加载');
-    } catch (error) { if (!this.stopped) this.log(feature + '：资源适配失败，保留原游戏资源（' + (error && error.message) + '）'); }
+    } catch (error) { if (!this.stopped && !(error instanceof FlashAssetError)) this.log(feature + '：资源适配失败，保留原游戏资源（' + (error && error.message) + '）'); }
     finally {
+      if (release) release();
       if (!fulfilled && !this.stopped && !this.contents.isDestroyed()) { try { await api.sendCommand('Fetch.continueRequest', { requestId: id }); } catch (_) {} }
       this.pending.delete(id);
     }

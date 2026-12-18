@@ -1,7 +1,6 @@
 'use strict';
+const assets = require('./flash-assets');
 const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
 const hash = data => crypto.createHash('sha256').update(data).digest('hex');
 const activityVersions = new Map([
   ['f064a284dd075a89ceaf7a412c1d8dd91151011c4344d81eed45d04cd812a50d', {
@@ -38,7 +37,8 @@ function patchActivity(data, feature) {
   if (!version?.[feature]) return null;
   const [file, expectedHash] = version[feature];
   if (!loadedPatches.has(file)) {
-    const candidate = fs.readFileSync(path.join(__dirname, '../flash', file));
+    const candidate = assets.optional(file);
+    if (!candidate) return null;
     if (hash(candidate) !== expectedHash) throw new Error('活动补丁校验失败');
     loadedPatches.set(file, candidate);
   }
@@ -48,7 +48,7 @@ function patchDamo(data) {
   return patchActivity(data, 'damo');
 }
 function patchActivityWithJigsaw(data, damoEnabled) {
-  return patchActivity(data, damoEnabled ? 'both' : 'jigsaw');
+  return (damoEnabled && patchActivity(data, 'both')) || patchActivity(data, 'jigsaw');
 }
 function patchMissionCards(data, damoEnabled = false) {
   return (damoEnabled && patchActivity(data, 'missionCardsDamo')) || patchActivity(data, 'missionCards');

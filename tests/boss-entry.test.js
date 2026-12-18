@@ -11,7 +11,7 @@ function simulate(states,kind='beast'){
   if(action==='enter')return 'sent';
   return states.length>1?states.shift():states[0];
  };
- return {calls,run:()=>enterBoss({kind,call,now:()=>time,sleep:async ms=>{time+=ms;},notify(){}})};
+ return {calls,run:()=>enterBoss({kind,call,now:()=>time,wallTime:()=>Date.parse('2026-12-17T12:20:00Z')+time,sleep:async ms=>{time+=ms;},notify(){}})};
 }
 test('enter only once, including delayed map transitions and timeouts',async()=>{
  const s=simulate(['loading','open','open','moving','inside:17']);
@@ -29,8 +29,49 @@ test('closed, busy, already inside or missing bridge never dispatch entry',async
   assert.ok(!s.calls.includes('enter'));
  }
  const fox=simulate(['closed'],'fox');
- assert.match((await fox.run()).message,/尚未开放/);
- assert.deepEqual(fox.calls,['state','query','state']);
+ assert.match((await fox.run()).message,/未确认九尾开放/);
+ assert.equal(fox.calls.filter(k=>k==='query').length,1);
+ assert.ok(!fox.calls.includes('enter'));
+});
+test('fox waits through preparation for a real open state or manual entry, with bounded queries',async()=>{
+ for(const way of ['manual','late','closed']){
+  let elapsed=0,queries=0,entered=0;
+  const notices=[];
+  const result=await enterBoss({kind:'fox',preparation:600000,now:()=>elapsed,wallTime:()=>Date.parse('2026-12-17T12:10:00Z')+elapsed,
+   sleep:async ms=>{elapsed+=ms;},notify:message=>notices.push(message),call:async action=>{
+    if(action==='query'){queries++;return 'closed';}
+    if(action==='enter'){entered++;return 'sent';}
+    if(way==='closed'||elapsed<630000)return 'closed';
+    if(way==='late'&&!entered)return 'open';
+    return 'inside:83';
+   }});
+  assert.equal(entered,way==='late'?1:0);
+  assert.ok(queries<=2&&notices[0].includes('手动进场'));
+  assert.ok(elapsed>=630000&&elapsed<691000);
+  if(way==='closed')assert.match(result.message,/未确认九尾/);
+  else assert.equal(result.scene,83);
+ }
+ const slow=simulate(['missing','closed','moving','inside:78'],'fox');
+ assert.equal((await slow.run()).scene,78);
+ assert.ok(!slow.calls.includes('enter'));
+ const sent=simulate(['open','closed'],'fox');
+ assert.match((await sent.run()).message,/不会重复进场/);
+ assert.equal(sent.calls.filter(c=>c==='enter').length,1);
+ assert.equal(sent.calls.includes('query'),false);
+});
+test('delayed open or a clock change during notification cannot start a fox entry after 21:00',async()=>{
+ for(const edge of ['read','notify']){
+  const calls=[];
+  let at=Date.parse('2026-12-17T12:59:59.990Z');
+  const result=await enterBoss({kind:'fox',now:()=>0,wallTime:()=>at,sleep:async()=>assert.fail(),
+   notify:()=>{if(edge==='notify')at+=20;},call:async action=>{
+    calls.push(action);
+    if(edge==='read')at+=20;
+    return 'open';
+   }});
+  assert.match(result.message,/时间已结束/);
+  assert.deepEqual(calls,['state']);
+ }
 });
 test('Beijing Thursday: allow entry at 20:10 and wait until 20:20',()=>{
  const at=t=>foxDelay(Date.parse('2026-12-17T'+t+'Z'));
@@ -74,4 +115,69 @@ test('reserve once before entry, never when closed or when reservation fails',as
    assert.deepEqual(actions,['state']);
   }
  }
+});
+
+test('control lookup rejects covered movies, invalid positions and unrelated fox controls',async()=>{
+ const vm=require('node:vm');
+ let response='fight:600:450:800:600',covered=false;
+ const movie={easyBossActivity:()=>response,getBoundingClientRect:()=>({left:20,top:30,width:800,height:600})};
+ const document={querySelectorAll:()=>[movie],elementFromPoint:()=>covered?{}:movie};
+ const window={document,innerWidth:860,innerHeight:700};
+ window.top=window;
+ const api={sendCommand:async(_,params)=>({result:{value:vm.runInNewContext(params.expression,{document,window})}})};
+ const call=adapter({readyContexts:new Set([1]),api},'fox',()=>{});
+ assert.equal((await call('controls')).x,620);
+ response='foxOff2:1600:1200;700:310';
+ const toggle=await call('controls');
+ assert.deepEqual([toggle.view,toggle.x,toggle.y],['foxOff2',370,185]);
+ response='foxOff2:1600:1200;700:310;710:320';
+ assert.equal(await call('controls'),'unknown');
+ response='foxOff2:1600:1200;700:310';
+ const beast=adapter({readyContexts:new Set([1]),api},'beast',()=>{});
+ assert.equal(await beast('controls'),'unknown');
+ response='fox0';
+ assert.equal((await call('controls')).view,'fox0');
+ assert.equal(await beast('controls'),'unknown');
+ response='foxOn1:1600:1200;700:310';
+ covered=true;
+ assert.equal((await call('controls')).reason,'page-covered');
+ covered=false;
+ for(response of ['foxOff0:1:1:800:600','foxOn3:1:1:800:600','fight:801:1:800:600','confirm:1:NaN:800:600','map0','map2:1:1:800:600','reward:1:1:800:600'])
+  assert.equal(await call('controls'),'unknown');
+ response='fight:1:1:800:400';
+ assert.equal((await call('controls')).reason,'aspect');
+ response='no-portrait';
+ assert.equal((await call('controls')).reason,'no-portrait');
+});
+
+test('only Flash-verified points may clear an overlay, including in an outer frame',async()=>{
+ const vm=require('node:vm');
+ let response='map1:800:600;400:250;360:250;440:250';
+ const movie={easyBossActivity:()=>response,getBoundingClientRect:()=>({left:0,top:0,width:800,height:600})};
+ const document={querySelectorAll:()=>[movie],elementFromPoint:x=>x===400?{}:movie};
+ const frame={clientLeft:0,clientTop:0,offsetWidth:800,offsetHeight:600,
+  getBoundingClientRect:()=>({left:10,top:20,width:800,height:600})};
+ const top={innerWidth:1000,innerHeight:900,document:{elementFromPoint:x=>x===370?{}:frame}};
+ top.top=top;
+ const window={document,innerWidth:800,innerHeight:600,frameElement:frame,parent:top,top};
+ const api={sendCommand:async(_,params)=>({result:{value:vm.runInNewContext(params.expression,{document,window})}})};
+ const call=adapter({readyContexts:new Set([1]),api},'beast',()=>{});
+ const hit=await call('controls');
+ assert.deepEqual([hit.view,hit.x,hit.y],['map1',450,270]);
+ response='map1:800:600;400:250;360:250';
+ assert.equal((await call('controls')).reason,'page-covered');
+ response='covered';
+ assert.equal((await call('controls')).reason,'covered');
+ response='fight:800:600;400:250;NaN:200';
+ assert.equal(await call('controls'),'unknown');
+});
+
+test('Haxe controls handles display trees, split counts, overlays and retreat',t=>{
+ const {spawnSync,execFileSync}=require('node:child_process');
+ const python=process.platform==='win32'?'python':'python3';
+ if(spawnSync('haxe',['--version']).error?.code==='ENOENT'||spawnSync(python,['--version']).error?.code==='ENOENT'){
+  t.skip('Requires Haxe and Python 3 to run the display tree harness');
+  return;
+ }
+ execFileSync(python,[require.resolve('./boss-controls.py')],{stdio:'pipe'});
 });

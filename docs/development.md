@@ -41,7 +41,21 @@ npm run check
   npm run wine:run
   ```
 
-## 单独构建累积更新包
+## 社区版发行（v1.5.0 起）
+
+完成本地检查后，按[社区版构建和验收](community.md#构建和验收)准备官方 Electron Windows x64 ZIP。
+
+```sh
+npm run community:build -- /path/to/electron-v11.5.0-win32-x64.zip
+```
+
+在 `dist/community/` 检查 Portable、Update 和 `SHA256SUMS.txt`。两个 ZIP 的社区许可、[源文件清单](../app/LICENSE-SCOPE.md)和第三方说明均来自同一个已校验的应用包。新增或移动有权按 MPL 2.0 提供的源文件时，同步维护清单。发布时让版本标签指向用于构建的提交，确认接收者能从对应 Release 获得匹配的源码。
+
+## 历史版本的累积补丁（仅 1.4.x）
+
+复现旧版补丁时请检出对应的 1.4.x 标签。下面的脚本依赖原版内嵌资源和原有依赖布局，无法生成社区版 Portable 或 Update。
+
+### 单独构建累积更新包
 
 维护者在完整 Git 检出中安装依赖（`npm ci`）后，使用 Python 3.8+ 从当前提交构建累积增量更新包：
 
@@ -49,7 +63,7 @@ npm run check
 python3 scripts/delta/build.py /path/to/EasyLauncher-1.4.1-x64.zip dist/EasyLauncher-1.4.1-update.zip
 ```
 
-## 一键准备正式版
+### 一键准备旧版补丁
 
 在完整检出中安装上述依赖和 GitHub CLI，运行 `gh auth login`。将新版本号同步到 `app/package.json` 和 `app/package-lock.json`，合入 main 后同步本地代码与标签。使用干净的工作区，准备原版 ZIP 和上一个正式版的补丁 ZIP。
 
@@ -68,6 +82,17 @@ npm run release:prepare -- /path/to/EasyLauncher-1.4.1-x64.zip /path/to/previous
 - 维护者的 PR 同时启用 Codex 代码与安全审查，两项范围均在 Codex 仓库设置中选「团队 PR」。
 - 外部 PR 由维护者先看变更和检查结果，需要时再评论 `@codex review` 或 `@codex security review`。维护者确认问题解决后合并。
 
+### 文档维护
+
+- README 作为项目主页，只保留主要功能、下载入口、简明安装步骤及必要声明。
+- 操作步骤、常见问题、功能限制与实测状态更新到[用户手册](user-guide.md)，安装兼容与回退维护在[社区版说明](community.md)。
+- 版本变更与修复写入 `docs/releases/v版本号.md`；不要把完整更新说明重复放进 README。
+- 新功能建议优先创建 Issue；[开发计划](roadmap.md)仅维护重点事项及跟踪链接。
+
 ### 限时活动适配器
 
 使用 Haxe 4.3.3 运行 `python3 scripts/activity/build.py`，将自编写的 `scripts/activity/EasyBoss.hx` 和生成的 `app/src/main/boss-adapter.json` 一起提交。常规增量构建直接使用已提交的适配器，无需安装 Haxe。
+
+### 编译忍者觉醒和突破属性
+
+使用 Java 和 Flex SDK 4.6，在仓库根目录执行 `node scripts/awakening/build.js /path/to/flex_sdk/lib`。脚本同时编译 `EasyAwaken.as` 和 `EasyBreakAttrs.as`。`Flash.as` 仅提供编译期声明，实际类型由 Flash Player 提供。将源码及对应的 `app/src/main/awaken-bridge.json`、`break-attrs-bridge.json` 一起提交，累计补丁会自动包含这两份文件。验证时用干净的 1.4.1 底包，检查觉醒入口与突破等级、先攻标注。

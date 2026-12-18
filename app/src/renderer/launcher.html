@@ -2,10 +2,11 @@
 <html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'">
 <title>EasyLauncher</title><link rel="stylesheet" href="launcher.css"><link rel="stylesheet" href="scrollbars.css"><link rel="stylesheet" href="ui-common.css"></head><body>
-<header><span class="brand"><img src="app-icon.svg" width="28" height="28" alt=""> EasyLauncher</span><div class="window-controls"><button id="minimize" aria-label="最小化">−</button><button id="close" aria-label="关闭窗口">×</button></div></header>
+<header><span class="brand"><img src="app-icon.png" width="28" height="28" alt=""> EasyLauncher Community</span><div class="window-controls"><button id="minimize" aria-label="最小化">−</button><button id="close" aria-label="关闭窗口">×</button></div></header>
 <main>
 <button class="game-card primary" id="launchGame"><span><strong>火影忍者 Online</strong><small>启动游戏 · 支持多账号</small></span><span class="arrow">↗</span></button>
 <details class="settings settings-panel" id="preferencesPanel"><summary>偏好设置</summary><div class="panel-content">
+<p class="hint page-settings-note" role="status" id="preferencesPanelNote" hidden>部分设置在游戏加载时生效。关闭全部游戏标签后即可修改灰色选项。</p>
 <label>主题跟随系统<input id="followSystem" type="checkbox"></label>
 <label>外观模式<select id="theme"></select></label>
 <label>游戏入口<select id="gameEntry"><option value="qqgame">QQ 游戏</option><option value="official">游戏官网</option></select></label>
@@ -32,6 +33,7 @@
 <label>软件渲染（兼容模式）<input id="softwareRender" type="checkbox"></label>
 </div></details>
 <details class="settings settings-panel" id="assistantPanel"><summary>辅助功能</summary><div class="panel-content">
+<p class="hint page-settings-note" role="status" id="assistantPanelNote" hidden>部分设置在游戏加载时生效。关闭全部游戏标签后即可修改灰色选项。</p>
 <label>变速设置<select id="speedMode" aria-describedby="speedModeError"><option value="global">统一控制</option><option value="tab" selected>标签页单独控制</option></select></label>
 <div id="speedModeError" role="alert"></div>
 <div id="speedShortcutSlot"><div class="shortcut-row speed-toggle-row"><span>1倍 / <select id="speedToggleRate" aria-label="切换目标倍率"><option>0.5</option><option>2</option><option>4</option><option>6</option><option>10</option><option>20</option></select> 倍速切换</span><span id="speedToggleControl"></span></div></div>
@@ -82,7 +84,7 @@
 <dialog id="releaseDialog" class="settings-dialog" aria-labelledby="releaseTitle">
   <div class="dialog-heading"><h2 id="releaseTitle"></h2><button id="releaseClose" class="dialog-close" aria-label="稍后再看">×</button></div>
   <div id="releaseNotes" class="dialog-message"></div>
-  <p>退出启动器和托盘，将补丁解压到安装目录，双击 Update.cmd。</p>
+  <p>退出启动器和托盘，备份安装目录和 data。将 Update 包解压到安装目录，双击 CommunityUpdate\Update.cmd。</p>
   <div id="releaseError" role="alert"></div>
   <div class="dialog-actions">
     <button id="releaseFolder">打开安装目录</button>

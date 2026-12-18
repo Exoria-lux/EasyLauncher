@@ -11,7 +11,7 @@ import sys
 import tempfile
 import zipfile
 
-from build import ROOT, SOURCE_HASH, build, git, read_base
+from build import ROOT, SOURCE_HASH, build, git, legacy_package, read_base
 
 REPO = 'WizLiang/EasyLauncher'
 
@@ -32,10 +32,7 @@ def api(endpoint):
 def verify(base, previous, patch, work):
     original = read_base(base)
     with zipfile.ZipFile(patch) as archive:
-        names = archive.namelist()
-        extra = [n for n in names if n not in ('Update.cmd', 'delta.json', 'update.js')]
-        if not {'Update.cmd', 'delta.json', 'update.js'}.issubset(set(names)) \
-                or any(not n.startswith('map-resources/') for n in extra):
+        if sorted(archive.namelist()) != ['Update.cmd', 'delta.json', 'update.js']:
             raise ValueError('补丁文件清单异常')
         archive.extractall(work / 'new')
     # Only use the prior release as data. Execute the current reviewed installer.
@@ -51,9 +48,6 @@ def verify(base, previous, patch, work):
             raise ValueError('更新后 ASAR 校验失败')
         if sha(root / 'resources/app.asar.before-pr6') != SOURCE_HASH:
             raise ValueError('原版备份校验失败')
-        for rel, digest in (manifest.get('files') or {}).items():
-            if not (root / rel).is_file() or sha(root / rel) != digest:
-                raise ValueError('地图素材安装校验失败：' + rel)
         return manifest['outputHash']
 
     expected = None
@@ -130,7 +124,7 @@ def main():
     commit = git('rev-parse', 'HEAD').decode().strip()
     if git('status', '--porcelain'):
         raise ValueError('请先提交或暂存到工作区之外，再运行发版检查')
-    version = json.loads(git('show', f'{commit}:app/package.json'))['version']
+    version = legacy_package(commit)['version']
     if not re.fullmatch(r'\d+\.\d+\.\d+', version):
         raise ValueError('需要正式版本号')
     tag = 'v' + version

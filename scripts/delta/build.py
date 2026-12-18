@@ -21,6 +21,13 @@ def git(*args):
     return subprocess.check_output(['git', *args], cwd=ROOT)
 
 
+def legacy_package(commit):
+    package = json.loads(git('show', f'{commit}:app/package.json'))
+    if package.get('communityLayout'):
+        raise ValueError('累积补丁只支持旧版布局。社区版请用 npm run community:build -- <Electron ZIP>，随包附上许可和源码清单')
+    return package
+
+
 def index(archive):
     size = struct.unpack_from('<I', archive, 4)[0] + 8
     length = struct.unpack_from('<I', archive, 12)[0]
@@ -89,6 +96,7 @@ def read_base(base_zip):
 def build(base_zip, output, commit=None):
     if commit is None:
         commit = git('rev-parse', 'HEAD').decode().strip()
+    legacy_package(commit)
     old = read_base(base_zip)
     changed = [p[4:] for p in git('diff', '--name-only', '--no-renames', '-z', BASE, commit, '--', 'app').decode().split('\0') if p]
     asar = ROOT / 'node_modules/@electron/asar/bin/asar.js'
@@ -112,21 +120,12 @@ def build(base_zip, output, commit=None):
             raise ValueError('运行时依赖已变更，需要先适配增量构建')
         subprocess.run(['node', asar, 'pack', tree, target], check=True)
         new = target.read_bytes()
-        manifest = {'outputHash': hashlib.sha256(new).hexdigest(), 'operations': operations(old, new, changed), 'files': {}}
+        manifest = {'outputHash': hashlib.sha256(new).hexdigest(), 'operations': operations(old, new, changed)}
         output.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(tmp/'update.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
             # Stable timestamps make a retry of the same draft byte-identical.
             for name in ('Update.cmd', 'update.js'):
                 archive.writestr(zipfile.ZipInfo(name), git('show', f'{commit}:scripts/delta/{name}'), zipfile.ZIP_DEFLATED)
-            # 地图美化素材放在 app 之外，随更新包装到程序目录 map-resources。
-            assets = ROOT / 'map-resources'
-            for file in sorted(assets.rglob('*')) if assets.is_dir() else []:
-                if not file.is_file():
-                    continue
-                rel = file.relative_to(ROOT).as_posix()
-                data = file.read_bytes()
-                manifest['files'][rel] = hashlib.sha256(data).hexdigest()
-                archive.writestr(zipfile.ZipInfo(rel), data, zipfile.ZIP_DEFLATED)
             archive.writestr(zipfile.ZipInfo('delta.json'), json.dumps(manifest, separators=(',', ':')), zipfile.ZIP_DEFLATED)
         shutil.copyfile(tmp/'update.zip', output)
         print(f'{output}  app.asar SHA-256 {manifest["outputHash"]}')

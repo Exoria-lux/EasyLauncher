@@ -30,9 +30,7 @@ input, textarea, [contenteditable="true"] {
 .dialog-actions { display:flex; justify-content:flex-end; gap:10px; }
 .dialog-actions button { padding:8px 18px; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--text); cursor:pointer; }
 .dialog-actions .dialog-accept { background:var(--accent); color:var(--on-accent); border-color:transparent; }
-.brand img { box-sizing:border-box; padding:2px; border:1px solid #d6d8dc; border-radius:7px; background:#fff; }
-/* Black-gold: transparent tile with an inverted black-stroke icon on the black surface. */
-[data-theme=black-gold] .brand img { background:transparent; border-color:transparent; filter:invert(1); }
+.brand img { display:block; }
 select:disabled { opacity:.5; cursor:not-allowed; }
 
 :root { --on-accent:#fff; --selection:#e3e3e3; --selection-hover:#d9d9d9; --online:#20c875; --switch-off:#c9cbd0; --accent-hover:#0089e6; --surface:#f5f5f5; }
@@ -113,3 +111,16 @@ input[type=checkbox]:disabled { opacity:.45; cursor:not-allowed; }
 [data-theme=black-gold] .account-sidebar-action-btn.open:disabled, [data-theme=black-gold] .account-sidebar-launch-all:disabled {
   background:var(--selection); border-color:var(--btnBorder); color:var(--sub);
 }
+
+#settingChoices {
+  position:fixed; z-index:5; overflow:auto; width:max-content; max-width:calc(100vw - 8px); padding:3px;
+  border:1px solid var(--line, var(--border)); border-radius:8px; background:var(--panel, var(--bg1));
+  color:var(--text); box-shadow:0 4px 14px #0002; font-size:13px;
+}
+#settingChoices button {
+  display:block; width:100%; padding:5px 8px; text-align:left; color:inherit; font:inherit; cursor:pointer;
+  border:0; border-radius:4px; background:transparent;
+}
+#settingChoices [aria-selected="true"] { color:var(--accent); }
+#settingChoices button:hover, #settingChoices button:focus { background:var(--selection, var(--line, var(--border))); }
+.keyboard-nav #settingChoices button:focus { outline-offset:-2px; }

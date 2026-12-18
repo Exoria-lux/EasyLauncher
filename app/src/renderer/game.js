@@ -92,32 +92,43 @@
     const reminders=document.createElement('div');
     reminders.className='activity-reminders';
     document.body.appendChild(reminders);
-    function clearActivityReminders(id){
-      for(const item of Array.from(reminders.children))if(item.dataset.guest===String(id))item.remove();
+    const roundToasts=new Map();
+    function clearActivityReminders(id,warOnly=false){
+      if(!warOnly)roundToasts.get(id)?.();
+      for(const item of Array.from(reminders.children)){
+        if(item.dataset.guest===String(id)&&(!warOnly||item.dataset.war))item.remove();
+      }
     }
     window.easyIPC.on('gvg-status',(_event,id,text)=>{
-      if(!text)return clearActivityReminders(id);
+      if(!text)return clearActivityReminders(id,true);
       const tab=tabs.find(item=>guestIdFor(item)===id);
       if(!tab)return;
       const toast=document.createElement('button');
       toast.className='activity-toast';
       toast.dataset.guest=String(id);
+      toast.dataset.war='1';
       toast.textContent=(tab.name||'标签 '+id)+' · '+text+'　×';
       toast.onclick=()=>toast.remove();
       reminders.appendChild(toast);
       setTimeout(()=>toast.remove(),15000);
     });
-    const roundToasts=new Map();
-    window.easyIPC.on('activity-round-status',(_event,id,message)=>{
-      roundToasts.get(id)?.remove();
+    window.easyIPC.on('activity-round-status',(_event,id,message,running)=>{
+      roundToasts.get(id)?.();
       const toast=document.createElement('button');
       toast.className='activity-toast';
       toast.dataset.guest=String(id);
       toast.textContent=message+' · 点击停止或关闭';
-      toast.onclick=()=>{ipcRenderer.invoke('activity-round',id,{action:'stop'}).catch(()=>{});toast.remove();};
+      function dismiss(){
+        clearTimeout(timer);
+        if(roundToasts.get(id)===dismiss)roundToasts.delete(id);
+        toast.remove();
+      }
+      // Keep Stop available throughout fox preparation. New status or a tab close
+      // dismisses the old toast immediately. Use the job limit as a final fallback.
+      const timer=setTimeout(dismiss,running===true?725000:48000);
+      toast.onclick=()=>{ipcRenderer.invoke('activity-round',id,{action:'stop'}).catch(()=>{});dismiss();};
       reminders.appendChild(toast);
-      roundToasts.set(id,toast);
-      setTimeout(()=>{if(roundToasts.get(id)===toast)roundToasts.delete(id);toast.remove();},48000);
+      roundToasts.set(id,dismiss);
     });
     let dailyEnabled = false;
     function setDailyEnabled(enabled) {
@@ -435,7 +446,81 @@
 
     const recoveryBar=document.getElementById('recoveryBar');
     const activeTab=()=>tabs.find(tab=>tab.id===activeTabId);
+    const reentryBar = document.getElementById('reentry-bar');
+    const loginSafetyBar = document.getElementById('login-safety-bar');
+    document.getElementById('login-safety-close').onclick = () => {
+      const tab = activeTab();
+      if (!tab || loginSafetyBar.hidden) return;
+      tab._loginNoticeDismissed = true;
+      renderLoginBars();
+    };
+    function renderLoginBars() {
+      const tab = activeTab();
+      const card = tab?._reentryCard && accounts.find(item => item.id === tab._reentryCard);
+      const canPrompt = tab && !tab._authenticated && !tab._revoked && !tab._loadError && !tab.recovery?.state;
+      const showReentry = !!(canPrompt && card && tab._pendingConfirmation && tab._lastConfirmed &&
+        window.EasyAccountCards.qq(tab._lastConfirmed.qq) === window.EasyAccountCards.qq(card.qq) &&
+        tab._lastConfirmed.zoneId === card.zoneId);
+      if (showReentry) reentryBar.querySelector('span').textContent = '已返回登录页，是否重新进入 ' + card.zoneId + ' 区？';
+      // 记住登录时会跳过选择页。扫码提醒与重进提示共用一行，避免重复占用游戏区域。
+      const showSafety = !!(canPrompt && tab._webview && !tab._chooseLogin && !showReentry && !tab._loginNoticeDismissed);
+      if (reentryBar.hidden === showReentry || loginSafetyBar.hidden === showSafety) {
+        reentryBar.hidden = !showReentry;
+        loginSafetyBar.hidden = !showSafety;
+        syncGuestResize();
+      }
+    }
+    function requestReentry(cardId) {
+      const tab = activeTab();
+      const card = accounts.find(item => item.id === cardId);
+      const reentryGuest = guestIdFor(tab);
+      if (!card || !reentryGuest || !tab._pendingConfirmation || tab._revoked || tab._authenticated ||
+          tab._returnCard !== cardId || !tab._lastConfirmed || window.EasyAccountCards.qq(tab._lastConfirmed.qq) !== window.EasyAccountCards.qq(card.qq) || tab._lastConfirmed.zoneId !== card.zoneId) return;
+      let existing = tabs.find(item => item._reentrySource === tab.id && !item._revoked);
+      if (existing?._loadError && !existing._webview && !existing._preparing) {
+        removeTab(existing.id);
+        if (!tabs.includes(existing)) existing = null;
+      }
+      if (!existing && tabs.length >= 9) { window.alert('最多允许九个游戏标签页，请先关闭多余标签'); return; }
+      tab._reentryCard = null;
+      renderLoginBars();
+      if (existing) {
+        switchTab(existing.id);
+        if (existing._loadError && existing._webview) {
+          watchGameLoad(existing);
+          existing._webview.reload();
+        }
+      } else {
+        const next = addTab(accountTabName(card), card, { reentryGuest });
+        if (next) next._reentrySource = tab.id;
+      }
+      setSidebar(null);
+    }
+    document.getElementById('reentry-now').onclick = () => requestReentry(activeTab()?._reentryCard);
+    document.getElementById('reentry-later').onclick = () => {
+      const tab = activeTab();
+      if (tab) tab._reentryCard = null;
+      renderLoginBars();
+    };
+    ipcRenderer.on('reentry-offer', (_event, id, cardId) => {
+      const tab = tabs.find(item => guestIdFor(item) === id);
+      if (!tab) return;
+      tab._returnCard = cardId;
+      tab._reentryCard = cardId;
+      if (openSidebar === 'accounts') renderAccountSidebar();
+      if (cardId && !accounts.some(item => item.id === cardId)) window.gameAPI.getAccounts();
+      renderLoginBars();
+    });
+    ipcRenderer.on('reentry-complete', (_event, oldId, newId) => {
+      const old = tabs.find(item => guestIdFor(item) === oldId);
+      const next = tabs.find(item => guestIdFor(item) === newId);
+      if (!old?._revoked || old._authenticated || old._pendingConfirmation ||
+          !next?._authenticated || next._revoked || next._reentrySource !== old.id) return;
+      if (activeTab() === old) switchTab(next.id);
+      removeTab(old.id);
+    });
     function renderRecovery(){
+      renderLoginBars();
       const state=activeTab()?.recovery?.state;
       recoveryBar.hidden=!state;
       recoveryBar.firstElementChild.textContent=state?.text || '';
@@ -461,7 +546,9 @@
       const tab = tabs.find(t => t.id === activeTabId);
       loginChoice.hidden = !tab?._chooseLogin;
       const zone = tab?._account?.zoneName || (tab?._account?.zoneId ? tab._account.zoneId + ' 区' : '');
-      loginChoice.querySelector('p').textContent = zone ? '请在官方页面登录并选择 ' + zone + '。' : '请选择怎样在本机登录。';
+      const loginZone = document.getElementById('login-zone');
+      loginZone.hidden = !zone;
+      loginZone.textContent = zone ? '请在官方页面登录并选择 ' + zone + '。' : '';
       const message = tab?._loadError;
       gameLoadError.textContent = message || '';
       gameLoadError.hidden = !message;
@@ -620,11 +707,14 @@
 
       tab._webview = webview;
       container.appendChild(webview);
-      if (tab.id === activeTabId) btnRefresh.disabled = false;
+      if (tab.id === activeTabId) {
+        btnRefresh.disabled = false;
+        renderLoginBars();
+      }
     }
 
     // 添加标签
-    function addTab(name, account) {
+    function addTab(name, account, mode) {
       if (!currentGame) return;
       tabCounter++;
       const tab = {
@@ -640,7 +730,7 @@
 
       tabs.push(tab);
       if (openSidebar === 'accounts') renderAccountSidebar();
-      createWebview(tab);
+      createWebview(tab, mode);
       switchTab(tab.id);
       renderTabs();
 
@@ -717,6 +807,7 @@
       const nextTab = tabs.find(t => t.id === tabId);
 
       activeTabId = tabId;
+      renderLoginBars();
       if (!fpsBadge.hidden) showFps(null);
       syncSpeedDisplay();
 
@@ -736,6 +827,7 @@
       refreshMapPlayers();
       renderTabs();
       syncGuestResize();
+      if (openSidebar === 'accounts') renderAccountSidebar();
     }
 
     // 渲染标签（侧边栏 + 顶部任务栏）
@@ -1075,8 +1167,8 @@
         for (const id of selectedCards) if (!accounts.some(a => a.id === id)) selectedCards.delete(id);
       }
       const focusedCard = document.activeElement?.dataset?.choose;
-      accountListElement.innerHTML = window.EasyAccountCards.groupHtml(accountGroups, accounts, accountGroupCollapseOverrides,
-        { tabs, search, selected:selectedCards });
+      window.EasyAccountCards.renderGroups(accountListElement, accountGroups, accounts, accountGroupCollapseOverrides,
+        { tabs, search, selected:selectedCards, active:activeTab() });
       if (focusedCard) {
         const inputs = accountListElement.querySelectorAll('input[data-choose]');
         Array.from(inputs).find(input => input.dataset.choose === focusedCard)?.focus({preventScroll:true});
@@ -1229,7 +1321,7 @@
     function showWeeklyPower(card) {
       const sample = window.EasyWeeklyPower.current(card?.weeklyPower);
       if (!sample) return;
-      const message = (card.zoneName || card.zoneId + '区') + ' · 自动识别记录\n' +
+      const message = (card.zoneName || card.zoneId + '区') + ' · 每周战力记录\n' +
         '本周最高 ' + (sample.peak || '未记录') + '，上周最高 ' + (sample.previous || '未记录') +
         '\n清除这两周的记录？开启自动记录时会继续采样。';
       if (window.confirm(message)) {
@@ -1269,12 +1361,12 @@
       const account=accounts.find(a=>a.id===accountId);if(!account)return;
       window.gameAPI.showModal(true);
       const modal=document.createElement('div');modal.className='add-account-modal';
-      modal.innerHTML='<div class="add-account-box"><h3>编辑账号</h3>'+
+      modal.innerHTML='<div class="add-account-box account-edit-box"><h3>编辑账号</h3>'+
         '<label class="account-edit-field"><span>QQ 账号</span><input class="modal-qq-input" readonly aria-label="QQ 账号" /></label>'+
         '<label class="account-edit-field"><span>区服</span><input class="modal-zone-display" readonly aria-label="区服" /></label>'+
         '<input class="modal-pwd-input" type="password" placeholder="密码（可选）" aria-label="密码" />'+
         '<input class="modal-winname-input" placeholder="窗口名（可选）" aria-label="窗口名" />'+
-        '<p class="account-edit-hint">同一 QQ 共用密码，修改后同步所有区服；清空并保存会删除该 QQ 已保存的密码。</p>'+
+        '<p class="account-edit-hint">共用电脑请勿保存密码。同一 QQ 各区服共用这份密码。清空后点「保存」可从本机移除。</p>'+
         '<div class="add-account-actions"><button class="btn-cancel" id="modalCancel">取消</button><button class="btn-confirm" id="modalSave">保存</button></div></div>';
       modal.querySelector('.modal-qq-input').value=account.qq;
       modal.querySelector('.modal-zone-display').value=account.zoneName || (account.zoneId?account.zoneId+'区':'未识别区服');
@@ -1510,6 +1602,8 @@
     document.getElementById('account-sidebar-list').addEventListener('click', (e) => {
       const target = e.target;
 
+      const reenter = target.closest('[data-reenter]');
+      if (reenter) { requestReentry(reenter.dataset.reenter); return; }
       const powerButton = target.closest('[data-power-id]');
       if (powerButton) {
         showWeeklyPower(accounts.find(card => card.id === powerButton.dataset.powerId));
@@ -1539,7 +1633,7 @@
 
       if (target.dataset.clearCredId || target.closest('[data-clear-cred-id]')) {
         const btn = target.dataset.clearCredId ? target : target.closest('[data-clear-cred-id]');
-        if (!window.confirm('忘记此账号卡在本机的登录状态？已打开的标签关闭后将清理浏览器数据，手工保存的密码会保留。')) return;
+        if (!window.confirm('忘记这张账号卡在本机的登录状态？\n如果还有标签使用此登录状态，关闭这些标签后才会清理。\n手动保存的密码会保留，其他设备不受影响。')) return;
         window.gameAPI.clearLoginEnvironment(btn.dataset.clearCredId, btn.dataset.clearZone || '')
           .catch(error => window.alert(error.message || '清理浏览器会话失败'));
         return;
@@ -1566,6 +1660,7 @@
     // IPC 事件监听
     ipcRenderer.on('accounts-update', (event, accountList, groups) => {
       accounts = accountList || [];
+      renderLoginBars();
       accountGroups = groups || [];
       // Pending fill timers hold references to their launch objects. Refresh just
       // the password by QQ, without changing a live tab's identity or target zone.
@@ -1612,7 +1707,7 @@
       setDailyEnabled(data.dailyTasks);
       setMeowQuizEnabled(data.meowQuizAssist);
       setMapPlayersEnabled(data.isolateMapPlayers);
-      shopPanel.setEnabled(data.shopAutoPurchase !== false);
+      shopPanel.setEnabled(data.shopAutoPurchase !== false, data.runningInWine === true);
       updateShortcutHints(data.shortcuts);
       setTabDisplayMode(data.tabDisplayMode);
       currentGame = data.game;
@@ -1682,6 +1777,11 @@
       tab._pendingConfirmation = !!pending;
       tab._authenticated = !!identity;
       tab._identity = identity || null;
+      // Pending navigation clears live identity, but the original card can still request re-entry.
+      if (revoked) tab._lastConfirmed = null;
+      else if (identity) tab._lastConfirmed = identity;
+      if (identity || revoked) tab._returnCard = tab._reentryCard = null;
+      renderLoginBars();
       if (openSidebar === 'accounts') renderAccountSidebar();
       if (guestId === activeGuestId()) refreshMapPlayers();
       if (!identity) return;
@@ -1831,7 +1931,7 @@
       }
 
       if (action === 'escape') {
-        if (awakeningPanel.dismiss() || window.EasyDailyPanel.dismiss()) return;
+        if (shopPanel.dismiss() || awakeningPanel.dismiss() || window.EasyDailyPanel.dismiss()) return;
         const modal = document.querySelector('.add-account-modal');
         if (modal) {
           const cancel = document.getElementById('modalCancel');

@@ -3,8 +3,8 @@
   const escape = value => String(value || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const labels = { review:'上次登录未确认。可以重新登录，仍有问题请点「忘记登录」手动清理。', saved:'再次进入会打开这个区服原有的浏览器会话，是否需要登录由官方页面决定', missing:'可从这张卡打开官方登录页' };
   const statusNames = { review:'登录待确认', saved:'已记住此设备', missing:'官方登录' };
+  const qq = value => String(value || '').replace(/^o?0*(?=\d+$)/i,'');
   function findTab(tabs, account) {
-    const qq = value => String(value || '').replace(/^o?0*(?=\d+$)/i,'');
     return tabs.find(tab => {
       // A login choice can predate a different window forgetting this device.
       if (tab._revoked || tab._loadError || tab._chooseLogin) return false;
@@ -15,7 +15,9 @@
           catch { return false; }
         } else if (!tab._account?.deviceRemembered) return false;
       }
-      const role = tab._identity || tab._account;
+      // A manual login may have no launch card after navigation clears the live identity.
+      const held = account.loginNeedsReview && !account.deviceRemembered && tab._pendingConfirmation;
+      const role = tab._identity || (held && tab._lastConfirmed) || tab._account;
       if (!role) return false;
       if (!account.zoneId) return !role.zoneId && role.id === account.id;
       return qq(role.qq) === qq(account.qq) && role.zoneId === account.zoneId;
@@ -26,6 +28,15 @@
     return accounts.map(a => {
       const key = escape(a.id), zone = escape(a.zoneId);
       const tab = findTab(options.tabs || [], a);
+      const active = options.active;
+      const previous = active?._lastConfirmed;
+      const canReenter = previous && !options.selected && !active._revoked && active._pendingConfirmation &&
+        !active._authenticated && zone && active._returnCard === a.id && qq(previous.qq) === qq(a.qq) && previous.zoneId === a.zoneId;
+      const current = active && !active._revoked && (tab === active || (active._authenticated &&
+        active._identity && active._identity.qq === a.qq && active._identity.zoneId === a.zoneId && zone));
+      const label = canReenter ? '重进' : current ? '当前角色' : tab ? '切换' : '进入';
+      const action = canReenter ? 'data-reenter="' + key + '" title="在新标签进入原区服，登录过期时仍需验证"' :
+        current ? 'disabled' : 'data-open-id="' + key + '" data-open-zone="' + zone + '"';
       const power = zone && window.EasyWeeklyPower.label(a.weeklyPower);
       const status = a.loginNeedsReview ? 'review' : a.deviceRemembered ? 'saved' : 'missing';
       const title = a.zoneName || (a.zoneId ? a.zoneId + '区' : '未绑定区服');
@@ -43,7 +54,7 @@
         (power ? '<button class="weekly-power" title="查看或清除战力记录" data-power-id="' + key + '">' +
           escape(power) + '</button>' : '') +
         '<div class="account-sidebar-actions' + (status !== 'missing' ? '' : ' without-credential') + '">' +
-        '<button class="account-sidebar-action-btn open" data-open-id="' + key + '" data-open-zone="' + zone + '">' + (tab ? '切换' : '进入') + '</button>' +
+        '<button type="button" class="account-sidebar-action-btn open" ' + action + '>' + label + '</button>' +
         (status !== 'missing' ? '<button class="account-sidebar-action-btn" data-clear-cred-id="' + key + '" data-clear-zone="' + zone + '">忘记登录</button>' : '') +
         '<button class="account-sidebar-action-btn edit" data-edit-id="' + key + '">编辑</button>' +
         '<button class="account-sidebar-action-btn delete" data-delete-id="' + key + '">删除</button></div></div>';
@@ -121,5 +132,20 @@
     });
     list.addEventListener('dragend', reset);
   }
-  window.EasyAccountCards = { html, groupHtml, bindDrag, findTab };
+  function renderGroups(element, ...args) {
+    const doc = new DOMParser().parseFromString(groupHtml(...args), 'text/html');
+    // Keep only the inert controls and attributes used by account cards.
+    for (const node of doc.body.querySelectorAll('*')) {
+      if (!['SECTION','DIV','BUTTON','SPAN','INPUT','BR'].includes(node.tagName)) {
+        node.remove();
+        continue;
+      }
+      for (const attr of Array.from(node.attributes)) {
+        if (!/^(?:class|id|title|type|draggable|checked|disabled|hidden|(?:aria|data)-[a-z-]+)$/.test(attr.name))
+          node.removeAttribute(attr.name);
+      }
+    }
+    element.replaceChildren(...doc.body.childNodes);
+  }
+  window.EasyAccountCards = { renderGroups, qq, html, groupHtml, bindDrag, findTab };
 })();

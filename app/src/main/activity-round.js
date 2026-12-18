@@ -86,7 +86,7 @@ class ActivityRounds {
  checkForeground(){
   for(const job of this.jobs.values())if(!job.valid())job.cancel();
  }
- async run({guest,controller,binding,service,valid,action,kind,notify,reserve,retreat=false}){
+ async run({guest,controller,binding,service,valid,action,kind,notify,reserve,retreat=false,onEntered}){
   if(!['fox','beast'].includes(kind)||!['enter','leave','once','native','auto'].includes(action)||
     (action==='native'&&kind!=='fox'))throw Error('活动操作无效');
   if(this.jobs.has(guest)||service.state(guest).mode!=='idle')throw Error('请先停止当前录制或回放');
@@ -120,29 +120,19 @@ class ActivityRounds {
   const task=async()=>{
    if(action==='auto'){
     const {adapter,enterBoss,foxDelay}=require('./boss-entry');
-    const {autoBattle,capture}=require('./activity-battle');
+    const {autoBattle}=require('./activity-battle');
     const call=adapter(controller,kind,check);
-    if(kind==='fox' && foxDelay(Date.now())===null)return '九尾仅在北京时间周四 20:10–20:59 可启动';
-    const entry=await enterBoss({kind,call,now,sleep,notify,reserve});
+    const preparation=kind==='fox'?foxDelay(Date.now()):0;
+    if(preparation===null)return '九尾仅在北京时间周四 20:10–20:59 可启动';
+    const entry=await enterBoss({kind,call,now,sleep,notify,reserve,preparation});
     if(entry.message)return entry.message;
+    onEntered?.();
+    if(kind==='fox'&&retreat!==true)return '已进入九尾。本轮仅进场，不会自动撤退或更改自动战斗';
     const verifyMap=async()=>{
      if(await call('state')!=='inside:'+entry.scene)throw Error('活动地图已变化，已停止');
     };
-    if(kind==='fox'){
-     if(retreat!==true)return '已进入九尾，请开启游戏自动战斗。本轮不会自动撤退';
-     notify('已进场，请开启游戏自动战斗，20:20 起等待开战');
-     for(;;){
-      const delay=foxDelay(Date.now());
-      if(delay===null)throw Error('九尾活动时间已结束');
-      if(!delay)break;
-      await sleep(Math.min(2000,delay));
-      await verifyMap();
-     }
-    }
-    const viewport=await guest.executeJavaScript('({width: innerWidth, height: innerHeight})');
     const scale=guest.getZoomFactor();
-    if(!Number.isFinite(scale)||scale<=0||!Number.isInteger(viewport?.width)||!Number.isInteger(viewport.height)||viewport.width<720||viewport.height<405||
-       Math.abs(viewport.width/viewport.height-16/9)>.01)throw Error('请使用 16:9 游戏画面');
+    if(!Number.isFinite(scale)||scale<=0)throw Error('游戏缩放无效');
     const stable=()=>{
      check();
      if(guest.getZoomFactor()!==scale)throw Error('游戏缩放已改变，请重新启动活动');
@@ -154,18 +144,13 @@ class ActivityRounds {
      return s;
     };
     return autoBattle({kind,read:readBoss,check:stable,sleep,now,notify,
-     frame:async()=>{
-      if(kind==='beast'){
-       const result=await call('count');
-       if(/^count:[012]$/.test(result))return capture(guest,Number(result.slice(-1)));
-      }
-      return capture(guest);
-     },
-     click(x,y){
+     untilStart:()=>foxDelay(Date.now()),
+     frame:()=>call('controls'),
+     click(x,y,width,height){
       stable();
-      const px=Math.round(x*viewport.width*scale/1440),py=Math.round(y*viewport.height*scale/810);
+      const px=Math.round(x*scale),py=Math.round(y*scale);
+      if(px<0||py<0||px>=width*scale||py>=height*scale)throw Error('活动控件超出窗口');
       for(const type of ['mouseDown','mouseUp'])guest.sendInputEvent({type,x:px,y:py,button:'left',clickCount:1});
-      guest.sendInputEvent({type:'mouseMove',x:Math.round(viewport.width*scale*.54),y:Math.round(viewport.height*scale*.55)});
      }});
    }
    const state=await read();
